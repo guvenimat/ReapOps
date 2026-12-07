@@ -32,6 +32,9 @@ public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityRead
     public async Task<bool> CreateAsync(CapacityOverride o, CancellationToken ct) =>
         await _k8s.SendAsync(HttpMethod.Post, OverridesPath(o.Namespace), CreateBody(o), ct, contentType: "application/json", conflictIsNull: true) is not null;
 
+    public async Task<bool> DeleteAsync(string @namespace, string name, CancellationToken ct) =>
+        await _k8s.SendAsync(HttpMethod.Delete, $"{OverridesPath(@namespace)}/{name}", null, ct, notFoundIsNull: true) is not null;
+
     public static string CreateBody(CapacityOverride o) => Json(w =>
     {
         w.WriteString("apiVersion", $"{Group}/{Version}");

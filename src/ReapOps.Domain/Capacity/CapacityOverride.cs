@@ -105,7 +105,20 @@ public sealed record Execution(Guid ProposalId, Guid IncidentId, string Proposal
 {
     public bool IsTerminal => Status is ExecutionStatus.Expired or ExecutionStatus.Rejected or ExecutionStatus.Failed or ExecutionStatus.Unsupported;
 
+    public ExecutionVerification? Verification { get; init; }
+
     public static string OverrideName(string proposalHash) => $"p-{proposalHash[..12]}";
+
+    public static (string? Namespace, string? Name, string? Error) ParseOverrideRef(string? value, IReadOnlyCollection<string> namespaces)
+    {
+        var parts = (value ?? "").Trim().Split('/');
+        if (parts is not [var ns, var name] || ns.Length == 0)
+            return (null, null, "override must be <namespace>/<name> of a capacity override");
+        if (!namespaces.Contains(ns)) return (null, null, $"namespace '{ns}' is not watched ({string.Join(", ", namespaces)})");
+        if (name.Length != 14 || !name.StartsWith("p-", StringComparison.Ordinal) || !name[2..].All(char.IsAsciiHexDigitLower))
+            return (null, null, $"'{name}' is not the name of an override created by ReapOps (p-<12 hex>)");
+        return (ns, name, null);
+    }
 
     public static (ExecutionStatus Status, string? Message) Mirror(CapacityOverride? o) => o is null
         ? (ExecutionStatus.Expired, "the override no longer exists; it was deleted and its ceiling restored")

@@ -9,6 +9,7 @@ namespace ReapOps.Application.Capacity;
 public interface ICapacityOverrideCreator
 {
     Task<bool> CreateAsync(CapacityOverride o, CancellationToken ct);
+    Task<bool> DeleteAsync(string @namespace, string name, CancellationToken ct);
 }
 
 public interface IExecutionReader
@@ -108,13 +109,28 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
         }
     }
 
+    async Task<Execution> EndAsync(Proposal p, Func<ExecutionStatus, string, string?, string?, DateTime?, Execution> with, CancellationToken ct)
+    {
+        var (ns, name, error) = Execution.ParseOverrideRef(p.Parameters.GetValueOrDefault("override"), capacity.Namespaces);
+        if (error is not null) return with(ExecutionStatus.Failed, error, null, null, null);
+        var reference = $"{ns}/{name}";
+        if (await overrides.OverrideAsync(ns!, name!, ct) is not { } existing)
+            return with(ExecutionStatus.Applied, $"override {reference} no longer exists; nothing to end", null, null, null);
+        if (existing.Spec.ProposalHash is null)
+            return with(ExecutionStatus.Failed, $"override {reference} was not created by ReapOps; end it by hand", existing.HpaKey, null, null);
+        var deleted = await creator.DeleteAsync(ns!, name!, ct);
+        return with(ExecutionStatus.Applied, deleted
+            ? $"override {reference} deleted; the controller restores the original ceiling of {existing.HpaKey}"
+            : $"override {reference} was already gone", existing.HpaKey, null, null);
+    }
+
     async Task<Execution?> DecideAsync(Proposal p, Execution? before, bool enabled, CancellationToken ct)
     {
         var now = clock.UtcNow;
         Execution With(ExecutionStatus status, string message, string? target = null, string? overrideRef = null, DateTime? expiresAt = null) =>
             new(p.Id, p.IncidentId, p.Hash, p.ActionId, target ?? before?.Target, overrideRef, status, message, expiresAt, before?.CreatedAt ?? now, now);
 
-        if (p.ActionId != ActionCatalog.RaiseMaxReplicas)
+        if (p.ActionId is not (ActionCatalog.RaiseMaxReplicas or ActionCatalog.EndCapacityOverride))
             return before is null ? With(ExecutionStatus.Unsupported, Unsupported) : null;
         if (!enabled)
             return before?.Status == ExecutionStatus.Held ? null : With(ExecutionStatus.Held, "execution is disabled by the kill switch; it will run when it is enabled again");
@@ -124,6 +140,7 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
         if (now - approvedAt > options.MaxDelayAfterApproval)
             return With(ExecutionStatus.Expired,
                 $"approved at {approvedAt:yyyy-MM-dd HH:mm:ss} UTC, more than {options.MaxDelayAfterApproval.TotalMinutes:0.#} minutes ago; approve it again");
+        if (p.ActionId == ActionCatalog.EndCapacityOverride) return await EndAsync(p, With, ct);
         var (target, error) = capacity.Limits().ResolveRaise(p.Parameters, capacity.Namespaces);
         if (target is null) return With(ExecutionStatus.Failed, error!);
         if (capacity.RequireNodeRoom && room is not null)
