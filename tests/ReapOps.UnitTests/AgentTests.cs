@@ -267,8 +267,8 @@ public class DiagnoseIncidentTests
     [Fact]
     public void A_forbidden_rule_can_name_a_workload()
     {
-        Assert.Equal(("raise_resources", "api"), EvaluateDiagnoses.ParseForbidden("raise_resources:api"));
-        Assert.Equal(("raise_resources", (string?)null), EvaluateDiagnoses.ParseForbidden("raise_resources"));
+        Assert.Equal(("raise_resources", "api"), EvaluateDiagnoses.ParseRule("raise_resources:api"));
+        Assert.Equal(("raise_resources", (string?)null), EvaluateDiagnoses.ParseRule("raise_resources"));
     }
 
     [Fact]
@@ -281,7 +281,7 @@ public class DiagnoseIncidentTests
         Assert.All(cases, c =>
         {
             Assert.NotEmpty(c.Recorded);
-            Assert.All(c.Expect.FirstActions.Concat(c.Expect.ForbiddenActions.Select(f => EvaluateDiagnoses.ParseForbidden(f).Action)), a => Assert.NotNull(ActionCatalog.Find(a)));
+            Assert.All(c.Expect.FirstActions.Concat(c.Expect.ForbiddenActions).Select(f => EvaluateDiagnoses.ParseRule(f).Action), a => Assert.NotNull(ActionCatalog.Find(a)));
         });
     }
 
@@ -289,5 +289,6 @@ public class DiagnoseIncidentTests
     public void Agent_tools_cannot_reach_a_write_port() =>
         Assert.True(Types.InAssembly(typeof(IAgentTool).Assembly).That().ImplementInterface(typeof(IAgentTool))
             .ShouldNot().HaveDependencyOnAny("ReapOps.Application.Ports.IIncidentStore", "ReapOps.Application.Ports.INotifier",
-                "ReapOps.Application.Diagnosis.IDiagnosisStore").GetResult().IsSuccessful);
+                "ReapOps.Application.Diagnosis.IDiagnosisStore", "ReapOps.Application.Approvals.IProposalStore",
+                "ReapOps.Application.Approvals.IExecutionGateStore").GetResult().IsSuccessful);
 }

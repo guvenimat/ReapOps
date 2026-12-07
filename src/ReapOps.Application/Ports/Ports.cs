@@ -18,6 +18,14 @@ public interface IClusterReader
     Task<WorkloadSnapshot> SnapshotAsync(string @namespace, CancellationToken ct);
 }
 
+public sealed record Rollout(string Workload, int Revision, DateTime CreatedAt, IReadOnlyList<string> Images, int Replicas, int ReadyReplicas,
+    string? ChangeCause, DateTime? RestartedAt);
+
+public interface IRolloutReader
+{
+    Task<IReadOnlyList<Rollout>> RolloutsAsync(string @namespace, CancellationToken ct);
+}
+
 public interface IIncidentReader
 {
     Task<IReadOnlyList<Incident>> ActiveAsync(CancellationToken ct);

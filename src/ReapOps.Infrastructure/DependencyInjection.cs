@@ -52,7 +52,9 @@ public static class DependencyInjection
     public static IServiceCollection AddReapOpsSignals(this IServiceCollection services)
     {
         services.AddSingleton<IMetricsReader, PrometheusReader>();
-        services.AddSingleton<IClusterReader, KubernetesReader>();
+        services.AddSingleton<KubernetesReader>();
+        services.AddSingleton<IClusterReader>(sp => sp.GetRequiredService<KubernetesReader>());
+        services.AddSingleton<IRolloutReader>(sp => sp.GetRequiredService<KubernetesReader>());
         services.AddSingleton<INotifier, EmailNotifier>();
         return services;
     }
@@ -65,6 +67,7 @@ public static class DependencyInjection
         services.AddSingleton<IAgentTool, QueryMetricsTool>();
         services.AddSingleton<IAgentTool, ListMetricsTool>();
         services.AddSingleton<IAgentTool, WorkloadStatusTool>();
+        services.AddSingleton<IAgentTool, RecentDeploysTool>();
         services.AddSingleton<IAgentTool, IncidentHistoryTool>();
         services.AddSingleton<DiagnoseIncident>();
         services.AddSingleton<EvaluateDiagnoses>();
