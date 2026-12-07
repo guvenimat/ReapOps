@@ -21,6 +21,20 @@ export type IncidentDetail = {
   summary: IncidentSummary; evidence: Evidence[]; acknowledged_by: string | null; acknowledged_at: string | null
   resolution: string | null; timeline: TimelineEntry[]; diagnoses: Diagnosis[]
 }
+export type Risk = 'none' | 'low' | 'medium' | 'high'
+export type Proposal = {
+  id: string; incident_id: string; diagnosis_id: string | null; action_id: string; parameters: Record<string, string>; risk: Risk
+  hash: string; required_approvals: number; status: 'pending' | 'approved' | 'rejected' | 'expired'; created_by: string; created_at: string
+  expires_at: string; closed_by: string | null; close_reason: string | null; closed_at: string | null
+  approvals: { by: string; hash: string; at: string }[]; blocked: string | null
+}
+export type CatalogAction = { id: string; description: string; risk: Risk; rollback: string; parameters: string[] }
+export type KillSwitch = { execution_enabled: boolean; changed_by: string | null; changed_at: string | null; reason: string | null }
+export type AuditEntry = {
+  id: number; at: string; actor: string; action: string; target_type: string; target_id: string; proposal_hash: string | null
+  reason: string | null; details: Record<string, string>
+}
+export type Me = { name: string; named_account: boolean }
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -42,11 +56,20 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
-  me: () => call<{ name: string }>('GET', '/me'),
-  login: (name: string, password: string) => call<{ name: string }>('POST', '/auth/login', { name, password }),
+  me: () => call<Me>('GET', '/me'),
+  login: (name: string, password: string) => call<Me>('POST', '/auth/login', { name, password }),
   logout: () => call<void>('POST', '/auth/logout'),
   incidents: (status: string) => call<{ incidents: IncidentSummary[] }>('GET', `/incidents${status ? `?status=${status}` : ''}`),
   incident: (id: string) => call<IncidentDetail>('GET', `/incidents/${id}`),
   acknowledge: (id: string) => call<void>('POST', `/incidents/${id}/acknowledge`),
   resolve: (id: string) => call<void>('POST', `/incidents/${id}/resolve`),
+  actions: () => call<{ actions: CatalogAction[] }>('GET', '/actions'),
+  proposals: (incidentId: string) => call<{ proposals: Proposal[]; named_accounts: boolean }>('GET', `/incidents/${incidentId}/proposals`),
+  propose: (incidentId: string, body: { diagnosis_id: string | null; action_id: string; parameters: Record<string, string> }) =>
+    call<Proposal>('POST', `/incidents/${incidentId}/proposals`, body),
+  approve: (id: string, hash: string) => call<Proposal>('POST', `/proposals/${id}/approve`, { hash }),
+  reject: (id: string, hash: string, reason: string) => call<Proposal>('POST', `/proposals/${id}/reject`, { hash, reason }),
+  killSwitch: () => call<KillSwitch>('GET', '/settings/kill-switch'),
+  setKillSwitch: (execution_enabled: boolean, reason: string) => call<KillSwitch>('POST', '/settings/kill-switch', { execution_enabled, reason }),
+  audit: (page: number) => call<{ entries: AuditEntry[]; page: number; page_size: number }>('GET', `/audit?page=${page}&page_size=50`),
 }

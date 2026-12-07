@@ -117,3 +117,27 @@ code.query { display: block; margin-top: 4px; white-space: pre-wrap; word-break:
 .diagnosis .trace li { margin: 6px 0; }
 .diagnosis .trace li.error strong { color: var(--critical); }
 .diagnosis .trace pre { margin: 2px 0 0; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; background: rgba(127, 127, 127, 0.08); border-radius: 4px; }
+
+button.small { padding: 4px 10px; font-size: 12px; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+select { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.kill-switch { display: flex; align-items: center; gap: 8px; }
+.status.engaged { background: rgba(242, 84, 107, 0.15); color: var(--critical); }
+.status.rejected, .status.expired { color: var(--muted); }
+.status.pending { color: var(--warning); }
+.proposals { padding: 18px; margin-top: 16px; display: grid; gap: 12px; }
+.proposals h3 { font-size: 14px; margin: 0 6px 0 0; }
+.proposal { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; gap: 6px; }
+.proposal.pending { border-color: var(--warning); }
+.proposal p { margin: 0; }
+.proposal .action { font-size: 13px; color: var(--text); }
+.proposal .params { margin: 0; padding-left: 18px; font-size: 13px; }
+.risk { font-size: 11px; font-weight: 600; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); }
+.risk.high { color: var(--critical); }
+.risk.medium { color: var(--warning); }
+.risk.low { color: var(--ok); }
+.propose { display: grid; gap: 10px; max-width: 520px; padding: 12px; border: 1px dashed var(--border); border-radius: 8px; }
+.propose label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.diagnosis .options button { margin-top: 4px; }
+.audit td { font-size: 13px; vertical-align: top; }
+.audit tbody tr { cursor: default; }
