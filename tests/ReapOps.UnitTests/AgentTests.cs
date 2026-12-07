@@ -75,7 +75,7 @@ public class DiagnoseIncidentTests
 
         public Task<ModelReply> NextAsync(ModelRequest request, CancellationToken ct)
         {
-            Requests.Add(request);
+            Requests.Add(request with { Transcript = [.. request.Transcript] });
             return Task.FromResult(steps[Math.Min(_step++, steps.Length - 1)](request));
         }
     }
@@ -157,6 +157,57 @@ public class DiagnoseIncidentTests
         Assert.Equal(4, d.ToolCalls);
         Assert.Contains("Stopped after 4 steps", Assert.Single(d.Notes));
         Assert.Contains(model.Requests[^1].Transcript, t => t.Text?.StartsWith("This is your last step", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task Cached_input_does_not_count_against_the_token_budget()
+    {
+        var model = new ScriptedModel(_ => Call(Guid.NewGuid().ToString(), "query_metrics") with { InputTokens = 9000, CachedInputTokens = 8500 });
+        var agent = new DiagnoseIncident(model, [new StaticTool("query_metrics", "1")], new Store(), new Clock(), new AgentOptions { MaxSteps = 6, MaxTokens = 10_000 });
+        var d = await agent.RunAsync(Incident, CancellationToken.None);
+        Assert.Contains("Stopped after 6 steps", Assert.Single(d.Notes));
+        Assert.Equal(51_000, d.CachedInputTokens);
+    }
+
+    [Fact]
+    public async Task The_agent_is_told_to_submit_when_most_of_the_budget_is_used()
+    {
+        var model = new ScriptedModel(_ => Call("c1", "query_metrics") with { InputTokens = 8000, OutputTokens = 0 }, _ => Final(Confidence.High));
+        var agent = new DiagnoseIncident(model, [new StaticTool("query_metrics", "1")], new Store(), new Clock(), new AgentOptions { MaxSteps = 6, MaxTokens = 10_000 });
+        var d = await agent.RunAsync(Incident, CancellationToken.None);
+        Assert.Equal(DiagnosisStatus.Completed, d.Status);
+        Assert.DoesNotContain(model.Requests[0].Transcript, t => t.Text?.StartsWith("You have used most of your token budget", StringComparison.Ordinal) == true);
+        Assert.Contains(model.Requests[1].Transcript, t => t.Text?.StartsWith("You have used most of your token budget", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task The_budget_nudge_is_added_only_once()
+    {
+        var model = new ScriptedModel(_ => Call(Guid.NewGuid().ToString(), "query_metrics") with { InputTokens = 2000, OutputTokens = 0 });
+        var options = new AgentOptions { MaxSteps = 5, MaxTokens = 10_000, WarnAtBudgetShare = 0.1 };
+        await new DiagnoseIncident(model, [new StaticTool("query_metrics", "1")], new Store(), new Clock(), options).RunAsync(Incident, CancellationToken.None);
+        Assert.DoesNotContain(model.Requests[0].Transcript, t => t.Text?.StartsWith("You have used most of your token budget", StringComparison.Ordinal) == true);
+        Assert.Single(model.Requests[^1].Transcript, t => t.Text?.StartsWith("You have used most of your token budget", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
+    public async Task Tool_calls_are_kept_redacted_with_the_diagnosis()
+    {
+        var model = new ScriptedModel(_ => Call("c1", "logs", "token=abc123"), _ => Final(Confidence.High));
+        var d = await Agent(model, new Store(), new StaticTool("logs", "password=hunter2")).RunAsync(Incident, CancellationToken.None);
+        var t = Assert.Single(d.Trace!);
+        Assert.Equal(("c1", "logs", false), (t.CallId, t.Tool, t.IsError));
+        Assert.DoesNotContain("hunter2", t.Output);
+        Assert.DoesNotContain("abc123", t.Arguments["query"]);
+    }
+
+    [Theory]
+    [InlineData("""{"prompt_tokens":1000,"completion_tokens":50,"total_tokens":1050,"prompt_cache_hit_tokens":800}""")]
+    [InlineData("""{"prompt_tokens":1000,"completion_tokens":50,"total_tokens":1050,"prompt_tokens_details":{"cached_tokens":800}}""")]
+    public void The_adapter_reads_cached_input_tokens(string usage)
+    {
+        var reply = ReapOps.Infrastructure.Agent.OpenAiCompatibleModel.ParseReply($$"""{"choices":[{"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{{usage}}}""");
+        Assert.Equal((1000, 800, 50), (reply.InputTokens, reply.CachedInputTokens, reply.OutputTokens));
     }
 
     [Fact]

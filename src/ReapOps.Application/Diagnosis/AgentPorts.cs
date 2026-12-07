@@ -19,7 +19,8 @@ public sealed record AgentTurn(string Role, string? Text, IReadOnlyList<ToolCall
 
 public sealed record ModelRequest(string System, IReadOnlyList<AgentTurn> Transcript, IReadOnlyList<ToolSpec> Tools, IReadOnlyList<CatalogAction> Actions);
 
-public sealed record ModelReply(IReadOnlyList<ToolCall> Calls, DiagnosisDraft? Final, string? Refusal, int InputTokens, int OutputTokens);
+public sealed record ModelReply(IReadOnlyList<ToolCall> Calls, DiagnosisDraft? Final, string? Refusal, int InputTokens, int OutputTokens,
+    int CachedInputTokens = 0);
 
 public interface IDiagnosisModel
 {
@@ -50,6 +51,7 @@ public sealed class AgentOptions
     public string Mode { get; set; } = "shadow";
     public int MaxSteps { get; set; } = 10;
     public int MaxTokens { get; set; } = 80_000;
+    public double WarnAtBudgetShare { get; set; } = 0.75;
 
     public AgentMode ParsedMode => Mode.ToLowerInvariant() switch
     {

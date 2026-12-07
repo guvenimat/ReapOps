@@ -2,12 +2,23 @@ using System.Globalization;
 using System.Text;
 using ReapOps.Application.Detection;
 using ReapOps.Application.Ports;
+using ReapOps.Domain.Agent;
 
 namespace ReapOps.Application.Diagnosis;
 
 public static class ToolOutput
 {
     public const int MaxLength = 4000;
+
+    public const int MaxTraceLength = 2000;
+
+    public static ToolTrace Trace(ToolCall call, string content, bool isError)
+    {
+        var text = Domain.Agent.Redactor.Redact(content);
+        if (text.Length > MaxTraceLength) text = text[..MaxTraceLength] + " [truncated]";
+        var arguments = call.Arguments.ToDictionary(a => a.Key, a => Domain.Agent.Redactor.Redact(a.Value), StringComparer.Ordinal);
+        return new ToolTrace(call.Id, call.Name, arguments, text, isError);
+    }
 
     public static string Untrusted(string tool, string callId, string content)
     {

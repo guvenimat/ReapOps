@@ -36,7 +36,7 @@ if (args is ["eval", var directory, ..])
     var model = app.Services.GetRequiredService<IDiagnosisModel>();
     if (!model.IsConfigured)
     {
-        Console.Error.WriteLine("No diagnosis model is configured; set Anthropic:ApiKey.");
+        Console.Error.WriteLine("No diagnosis model is configured; set Llm:ApiKey.");
         Environment.ExitCode = 2;
         return;
     }
@@ -44,7 +44,7 @@ if (args is ["eval", var directory, ..])
     var verbose = args.Contains("--verbose");
     foreach (var s in report.Scores)
     {
-        Console.WriteLine($"{(s.Passed ? "PASS" : "FAIL")}  {s.Case}: action {s.FirstAction}, no forbidden {s.AvoidedForbidden}, root cause {s.RootCause}, grounded {s.Grounded}, {s.Status}, {s.ToolCalls} calls, {s.InputTokens}+{s.OutputTokens} tokens; {s.Detail}");
+        Console.WriteLine($"{(s.Passed ? "PASS" : "FAIL")}  {s.Case}: action {s.FirstAction}, no forbidden {s.AvoidedForbidden}, root cause {s.RootCause}, grounded {s.Grounded}, {s.Status}, {s.ToolCalls} calls, {s.InputTokens}+{s.OutputTokens} tokens ({s.Diagnosis?.CachedInputTokens ?? 0} cached); {s.Detail}");
         if (!verbose) continue;
         foreach (var t in s.Trace ?? []) Console.WriteLine($"    tool  {t}");
         if (s.Diagnosis is not { } d) continue;

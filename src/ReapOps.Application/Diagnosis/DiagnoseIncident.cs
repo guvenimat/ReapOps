@@ -41,52 +41,73 @@ public sealed class DiagnoseIncident(IDiagnosisModel model, IEnumerable<IAgentTo
         var byName = toolList.ToDictionary(t => t.Spec.Name);
         var transcript = new List<AgentTurn> { AgentTurn.Brief(Brief(incident)) };
         var executed = new HashSet<string>();
-        int input = 0, output = 0, calls = 0;
+        var run = new RunState();
+        var warned = false;
 
         for (var step = 0; step < options.MaxSteps; step++)
         {
             if (step == options.MaxSteps - 1)
                 transcript.Add(AgentTurn.Brief("This is your last step. Call submit_diagnosis now with what you have; use low confidence if the evidence is incomplete."));
+            else if (!warned && run.Billed >= options.MaxTokens * options.WarnAtBudgetShare)
+            {
+                warned = true;
+                transcript.Add(AgentTurn.Brief("You have used most of your token budget. Call submit_diagnosis now with what you have; use low confidence if the evidence is incomplete."));
+            }
             var reply = await model.NextAsync(new ModelRequest(SystemPrompt, transcript, toolList.Select(t => t.Spec).ToList(), ActionCatalog.All), ct);
-            input += reply.InputTokens;
-            output += reply.OutputTokens;
+            run.Input += reply.InputTokens;
+            run.Cached += Math.Min(reply.CachedInputTokens, reply.InputTokens);
+            run.Output += reply.OutputTokens;
 
-            if (reply.Refusal is { } refusal) return await SaveAsync(incident, DiagnosisStatus.Failed, null, [$"The model declined: {refusal}"], calls, input, output, ct);
+            if (reply.Refusal is { } refusal) return await SaveAsync(incident, DiagnosisStatus.Failed, null, [$"The model declined: {refusal}"], run, ct);
             if (reply.Final is { } draft)
             {
                 var (checkedDraft, notes) = DiagnosisPolicy.Check(draft, executed);
                 var status = checkedDraft.Confidence == Confidence.Low ? DiagnosisStatus.Escalated : DiagnosisStatus.Completed;
-                return await SaveAsync(incident, status, checkedDraft, notes, calls, input, output, ct);
+                return await SaveAsync(incident, status, checkedDraft, notes, run, ct);
             }
             if (reply.Calls.Count == 0)
-                return await SaveAsync(incident, DiagnosisStatus.Escalated, null, ["The model stopped without submitting a diagnosis"], calls, input, output, ct);
+                return await SaveAsync(incident, DiagnosisStatus.Escalated, null, ["The model stopped without submitting a diagnosis"], run, ct);
 
             var results = new List<ToolOutcome>();
             foreach (var call in reply.Calls)
             {
-                calls++;
+                run.Calls++;
+                string content;
+                bool isError;
                 if (!byName.TryGetValue(call.Name, out var tool))
+                    (content, isError) = ($"Unknown tool '{call.Name}'", true);
+                else
                 {
-                    results.Add(new ToolOutcome(call.Id, $"Unknown tool '{call.Name}'", true));
-                    continue;
+                    try
+                    {
+                        (content, isError) = (await tool.ExecuteAsync(call.Arguments, ct), false);
+                        executed.Add(call.Id);
+                    }
+                    catch (Exception ex) when (ex is ArgumentException or HttpRequestException or TaskCanceledException or InvalidOperationException)
+                    {
+                        (content, isError) = ($"Tool failed: {ex.Message}", true);
+                    }
                 }
-                try
-                {
-                    results.Add(new ToolOutcome(call.Id, ToolOutput.Untrusted(call.Name, call.Id, await tool.ExecuteAsync(call.Arguments, ct)), false));
-                    executed.Add(call.Id);
-                }
-                catch (Exception ex) when (ex is ArgumentException or HttpRequestException or TaskCanceledException or InvalidOperationException)
-                {
-                    results.Add(new ToolOutcome(call.Id, $"Tool failed: {Redactor.Redact(ex.Message)}", true));
-                }
+                results.Add(new ToolOutcome(call.Id, isError ? Redactor.Redact(content) : ToolOutput.Untrusted(call.Name, call.Id, content), isError));
+                run.Trace.Add(ToolOutput.Trace(call, content, isError));
             }
             transcript.Add(AgentTurn.Assistant(reply.Calls));
             transcript.Add(AgentTurn.ToolResults(results));
 
-            if (input + output > options.MaxTokens)
-                return await SaveAsync(incident, DiagnosisStatus.Escalated, null, [$"Stopped at the token budget ({options.MaxTokens})"], calls, input, output, ct);
+            if (run.Billed > options.MaxTokens)
+                return await SaveAsync(incident, DiagnosisStatus.Escalated, null, [$"Stopped at the token budget ({options.MaxTokens})"], run, ct);
         }
-        return await SaveAsync(incident, DiagnosisStatus.Escalated, null, [$"Stopped after {options.MaxSteps} steps without a diagnosis"], calls, input, output, ct);
+        return await SaveAsync(incident, DiagnosisStatus.Escalated, null, [$"Stopped after {options.MaxSteps} steps without a diagnosis"], run, ct);
+    }
+
+    sealed class RunState
+    {
+        public int Input;
+        public int Cached;
+        public int Output;
+        public int Calls;
+        public List<ToolTrace> Trace { get; } = [];
+        public int Billed => Input - Cached + Output;
     }
 
     public static string Brief(Incident incident)
@@ -104,12 +125,12 @@ public sealed class DiagnoseIncident(IDiagnosisModel model, IEnumerable<IAgentTo
             """);
     }
 
-    async Task<Domain.Agent.Diagnosis> SaveAsync(Incident incident, DiagnosisStatus status, DiagnosisDraft? draft, IReadOnlyList<string> notes, int calls,
-        int input, int output, CancellationToken ct)
+    async Task<Domain.Agent.Diagnosis> SaveAsync(Incident incident, DiagnosisStatus status, DiagnosisDraft? draft, IReadOnlyList<string> notes, RunState run,
+        CancellationToken ct)
     {
         var diagnosis = new Domain.Agent.Diagnosis(Guid.CreateVersion7(clock.UtcNow), incident.Id, status, options.ParsedMode, model.Name, PromptVersion,
             draft?.Summary ?? "", draft?.RootCause ?? "", draft?.Confidence ?? Confidence.Low, draft?.Evidence ?? [], draft?.Alternatives ?? [],
-            draft?.Options ?? [], notes, calls, input, output, clock.UtcNow);
+            draft?.Options ?? [], notes, run.Calls, run.Input, run.Output, clock.UtcNow, run.Trace, run.Cached);
         await store.SaveAsync(diagnosis, ct);
         return diagnosis;
     }

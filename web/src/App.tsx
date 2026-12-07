@@ -212,7 +212,7 @@ function DiagnosisCard({ d }: { d: Diagnosis }) {
         <h3>Diagnosis</h3>
         {d.mode === 'shadow' && <span className="status">Shadow, not reviewed</span>}
         <span className={`conf ${d.confidence}`}>{d.confidence} confidence</span>
-        <span className="muted small">{d.status} · {d.model} · prompt {d.prompt_version} · {d.tool_calls} tool calls · {d.input_tokens + d.output_tokens} tokens · {time(d.created_at)}</span>
+        <span className="muted small">{d.status} · {d.model} · prompt {d.prompt_version} · {d.tool_calls} tool calls · {d.input_tokens + d.output_tokens} tokens ({d.cached_input_tokens} cached) · {time(d.created_at)}</span>
       </div>
       {d.summary && <p className="lead">{d.summary}</p>}
       {d.root_cause && <p><strong>Root cause:</strong> {d.root_cause}</p>}
@@ -242,6 +242,20 @@ function DiagnosisCard({ d }: { d: Diagnosis }) {
         </>
       )}
       {d.notes.length > 0 && <ul className="notes">{d.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+      {(d.trace ?? []).length > 0 && (
+        <details className="trace" data-testid="trace">
+          <summary>Tool calls ({d.trace!.length})</summary>
+          <ol>
+            {d.trace!.map((t, i) => (
+              <li key={i} className={t.is_error ? 'error' : undefined}>
+                <code>{t.call_id}</code> <strong>{t.tool}</strong>{' '}
+                <span className="muted">{Object.entries(t.arguments).map(([k, v]) => `${k}=${v}`).join(', ')}</span>
+                <pre>{t.output}</pre>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
     </section>
   )
 }

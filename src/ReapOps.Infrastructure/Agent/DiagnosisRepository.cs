@@ -8,7 +8,7 @@ using ReapOps.Domain.Agent;
 namespace ReapOps.Infrastructure.Agent;
 
 public sealed record DiagnosisBody(IReadOnlyList<Claim> Evidence, IReadOnlyList<RejectedHypothesis> Alternatives, IReadOnlyList<ProposedOption> Options,
-    IReadOnlyList<string> Notes);
+    IReadOnlyList<string> Notes, IReadOnlyList<ToolTrace>? Trace = null, int CachedInputTokens = 0);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(DiagnosisBody))]
@@ -30,7 +30,7 @@ public sealed class DiagnosisRepository(NpgsqlDataSource db) : IDiagnosisStore, 
             VALUES (@Id, @IncidentId, @Status, @Mode, @Model, @PromptVersion, @Summary, @RootCause, @Confidence, @Body::jsonb, @ToolCalls,
                 @InputTokens, @OutputTokens, @CreatedAt)
             """, new DiagnosisRecord(d.Id, d.IncidentId, Lower(d.Status), Lower(d.Mode), d.Model, d.PromptVersion, d.Summary, d.RootCause,
-            Lower(d.Confidence), JsonSerializer.Serialize(new DiagnosisBody(d.Evidence, d.Alternatives, d.Options, d.Notes), AgentJsonContext.Default.DiagnosisBody),
+            Lower(d.Confidence), JsonSerializer.Serialize(new DiagnosisBody(d.Evidence, d.Alternatives, d.Options, d.Notes, d.Trace, d.CachedInputTokens), AgentJsonContext.Default.DiagnosisBody),
             d.ToolCalls, d.InputTokens, d.OutputTokens, d.CreatedAt));
     }
 
@@ -64,7 +64,7 @@ public sealed class DiagnosisRepository(NpgsqlDataSource db) : IDiagnosisStore, 
         var body = JsonSerializer.Deserialize(r.Body, AgentJsonContext.Default.DiagnosisBody) ?? new DiagnosisBody([], [], [], []);
         return new Diagnosis(r.Id, r.IncidentId, Enum.Parse<DiagnosisStatus>(r.Status, true), Enum.Parse<AgentMode>(r.Mode, true), r.Model, r.PromptVersion,
             r.Summary, r.RootCause, Enum.Parse<Confidence>(r.Confidence, true), body.Evidence, body.Alternatives, body.Options, body.Notes, r.ToolCalls,
-            r.InputTokens, r.OutputTokens, r.CreatedAt);
+            r.InputTokens, r.OutputTokens, r.CreatedAt, body.Trace ?? [], body.CachedInputTokens);
     }
 
     static string Lower<T>(T value) where T : struct, Enum => value.ToString().ToLowerInvariant();
