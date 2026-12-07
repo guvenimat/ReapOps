@@ -17,7 +17,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 |---|---|
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
-| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, Gemini); first score 1/4 |
+| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `high` effort); prompt 2026-11-06.4 scores 4/4 on the evaluation set |
 | 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | planned |
 | 5. Code fixes: pull requests, canary deploys, rollback | planned |
 
@@ -57,7 +57,10 @@ Guardrails are code, not prompt text:
 - Tool output is redacted (passwords, tokens, keys, emails, phone and card numbers) and wrapped as `<tool_output>` data.
 - `DiagnosisPolicy` drops options outside the catalog or with unknown parameters, drops claims that cite no tool call from the
   run, and lowers confidence when nothing is grounded. A low-confidence diagnosis is escalated rather than presented as an answer.
-- Step and token budgets end a wandering run. Architecture tests check that no agent tool depends on a write port.
+- Step and token budgets end a wandering run. The token budget counts billed tokens (cached input is excluded), and at 75% of it
+  the agent is told once to submit what it has. Architecture tests check that no agent tool depends on a write port.
+- Every tool call is stored with the diagnosis (arguments and output redacted, output cut at 2000 characters) and listed in the
+  console under "Tool calls", so a reviewer can see what the agent looked at.
 - New behaviour starts in **shadow mode**: diagnoses are stored and visible in the console, labelled as not reviewed, and never
   sent in notifications.
 
