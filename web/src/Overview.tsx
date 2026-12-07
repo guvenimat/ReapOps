@@ -106,8 +106,8 @@ function Kpis({ data, error }: { data?: OverviewData; error?: string }) {
         sub={data.nodes_total == null ? 'cluster unreachable' : data.nodes_ready === data.nodes_total ? 'all ready' : 'some not ready'}
         tone={data.nodes_total == null ? 'warn' : data.nodes_ready === data.nodes_total ? 'ok' : 'bad'} />
       <Kpi label="Pending approvals" value={data.pending_approvals} sub={data.pending_approvals ? 'waiting for an operator' : 'nothing waiting'} tone={data.pending_approvals ? 'warn' : ''} />
-      <Kpi label="Execution" value={data.kill_switch.execution_enabled ? 'Enabled' : 'Stopped'}
-        sub={data.kill_switch.execution_enabled ? 'kill switch off' : `kill switch on${data.kill_switch.changed_by ? ` by ${data.kill_switch.changed_by}` : ''}`}
+      <Kpi label="Execution" value={data.kill_switch.execution_enabled ? 'Allowed' : 'Stopped'}
+        sub={data.kill_switch.execution_enabled ? 'kill switch not engaged' : `stopped${data.kill_switch.changed_by ? ` by ${data.kill_switch.changed_by}` : ''}${data.kill_switch.reason ? `: ${data.kill_switch.reason}` : ''}`}
         tone={data.kill_switch.execution_enabled ? 'ok' : 'bad'} />
     </div>
   )

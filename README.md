@@ -11,6 +11,8 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 
 ![Overview map in the ReapOps console](docs/images/console-map.png)
 
+*Demo data seeded into a local database; the cluster, topology and metrics are live.*
+
 ## Status
 
 | Milestone | State |
@@ -77,7 +79,11 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 
 ![Workload drawer on the overview map](docs/images/console-drawer.png)
 
+*Demo data seeded into a local database; the cluster, topology and metrics are live.*
+
 ![Incident detail with chart markers, evidence and agent trace](docs/images/console-incident.png)
+
+*Demo data seeded into a local database; the cluster, topology and metrics are live.*
 
 Tested against ReapSeek on a local cluster by stopping its search engine under load: the availability SLO incident opened as a
 warning, escalated to critical within four minutes as the 30-minute window caught up, a latency SLO warning followed from the

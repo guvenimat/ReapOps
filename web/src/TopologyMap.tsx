@@ -108,7 +108,7 @@ const TrafficEdge = memo(function TrafficEdge(props: EdgeProps<Edge<TrafficData>
         <EdgeLabelRenderer>
           <div className="edge-label-wrap" style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}>
             {(health === 'warn' || health === 'bad') && <span className={`edge-icon ${health}`} aria-hidden><AlertTriangle size={12} /></span>}
-            {(data.hovered || data.selected) && (
+            {data.hovered && (
               <span className="edge-tip">
                 <strong>{e.kind}</strong> {formatRps(e.rps)} · err {formatPercent(e.error_ratio)} · p95 {formatMs(e.p95_ms)}
                 <small>{e.sources.join(' + ').replaceAll('_', ' ')}</small>
