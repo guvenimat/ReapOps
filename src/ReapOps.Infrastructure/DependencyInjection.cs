@@ -5,6 +5,7 @@ using ReapOps.Application.Approvals;
 using ReapOps.Application.Capacity;
 using ReapOps.Application.Diagnosis;
 using ReapOps.Application.Nodes;
+using ReapOps.Application.Topology;
 using ReapOps.Application.Ports;
 using ReapOps.Infrastructure.Agent;
 using ReapOps.Infrastructure.Capacity;
@@ -90,6 +91,9 @@ public static class DependencyInjection
         services.AddSingleton<NodeQueries>();
         services.AddSingleton<NodeRoomCheck>();
         services.AddSingleton<MetricRanges>();
+        services.AddSingleton<ITopologyReader>(sp => sp.GetRequiredService<KubernetesReader>());
+        services.AddSingleton<TopologyQueries>();
+        services.AddSingleton<ConsoleQueries>();
         services.AddSingleton<INotifier, EmailNotifier>();
         return services;
     }

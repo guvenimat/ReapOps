@@ -5,6 +5,8 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using ReapOps.Application.Nodes;
 using ReapOps.Application.Ports;
+using ReapOps.Application.Topology;
+using ReapOps.Domain.Topology;
 using ReapOps.Domain.Nodes;
 using ReapOps.Domain.Incidents;
 
@@ -85,7 +87,7 @@ public sealed class KubernetesConnection : IDisposable
     public void Dispose() => _http?.Dispose();
 }
 
-public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, IDisposable
+public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, ITopologyReader, IDisposable
 {
     readonly KubernetesConnection _k8s = new(cfg);
 
@@ -172,6 +174,54 @@ public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRoll
 
     static string? Text(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    public async Task<IReadOnlyList<WorkloadState>> WorkloadsAsync(string @namespace, CancellationToken ct) =>
+    [
+        .. ParseWorkloads(await GetAsync($"apis/apps/v1/namespaces/{@namespace}/deployments", ct), "Deployment"),
+        .. ParseWorkloads(await GetAsync($"apis/apps/v1/namespaces/{@namespace}/statefulsets", ct), "StatefulSet"),
+    ];
+
+    public async Task<IReadOnlyList<HpaInfo>> AutoscalersAsync(string @namespace, CancellationToken ct) =>
+        ParseHpaInfo(await GetAsync($"apis/autoscaling/v2/namespaces/{@namespace}/horizontalpodautoscalers", ct));
+
+    public static IReadOnlyList<WorkloadState> ParseWorkloads(string json, string kind)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var list = new List<WorkloadState>();
+        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
+        {
+            var meta = item.GetProperty("metadata");
+            var spec = item.GetProperty("spec");
+            var status = item.TryGetProperty("status", out var st) ? st : default;
+            var images = spec.TryGetProperty("template", out var t) && t.TryGetProperty("spec", out var ps) && ps.TryGetProperty("containers", out var cs)
+                ? cs.EnumerateArray().Select(c => Text(c, "image") ?? "").Where(i => i.Length > 0).ToList()
+                : [];
+            list.Add(new WorkloadState(Text(meta, "namespace") ?? "", meta.GetProperty("name").GetString()!, kind,
+                spec.TryGetProperty("replicas", out var r) && r.ValueKind == JsonValueKind.Number ? r.GetInt32() : 1,
+                status.ValueKind == JsonValueKind.Object ? Int(status, "readyReplicas") : 0, images));
+        }
+        return list;
+    }
+
+    public static IReadOnlyList<HpaInfo> ParseHpaInfo(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var list = new List<HpaInfo>();
+        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
+        {
+            var meta = item.GetProperty("metadata");
+            var spec = item.GetProperty("spec");
+            var status = item.TryGetProperty("status", out var st) ? st : default;
+            var annotations = meta.TryGetProperty("annotations", out var a) ? a : default;
+            int? original = int.TryParse(Annotation(annotations, "ops.reapops.dev/original-max-replicas"), out var o) ? o : null;
+            list.Add(new HpaInfo(meta.GetProperty("name").GetString()!,
+                spec.TryGetProperty("scaleTargetRef", out var target) ? Text(target, "name") ?? "" : "",
+                spec.TryGetProperty("minReplicas", out var min) ? min.GetInt32() : 1, Int(spec, "maxReplicas"),
+                status.ValueKind == JsonValueKind.Object ? Int(status, "currentReplicas") : 0,
+                status.ValueKind == JsonValueKind.Object ? Int(status, "desiredReplicas") : 0, original));
+        }
+        return list;
+    }
 
     public static IReadOnlyList<AutoscalerState> ParseAutoscalers(string json)
     {

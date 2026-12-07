@@ -77,3 +77,55 @@ export const api = {
   setKillSwitch: (execution_enabled: boolean, reason: string) => call<KillSwitch>('POST', '/settings/kill-switch', { execution_enabled, reason }),
   audit: (page: number) => call<{ entries: AuditEntry[]; page: number; page_size: number }>('GET', `/audit?page=${page}&page_size=50`),
 }
+
+export type NodeUsage = { cpu_percent: number | null; memory_percent: number | null; disk_percent: number | null }
+export type HpaBadge = { min: number; max: number; current: number; desired: number; original_max: number | null; override_expires_at: string | null }
+export type PodSpot = { name: string; node: string | null; phase: string; reason: string | null }
+export type TopoNode = {
+  name: string; ready: boolean; pressures: string[]; usage: NodeUsage; incidents: number; severity: Severity | null; incident_kinds: string[]
+}
+export type TopoWorkload = {
+  id: string; namespace: string; name: string; kind: string; role: string; replicas: number; ready: number; hpa: HpaBadge | null
+  service: string | null; pods: PodSpot[]; primary_node: string | null; incidents: number; severity: Severity | null; incident_kinds: string[]
+}
+export type TopoEdge = {
+  id: string; from: string; to: string; kind: string; sources: string[]; rps: number | null; error_ratio: number | null; p95_ms: number | null
+  client: string; server: string; metric_source: string
+}
+export type Topology = { at: string; namespaces: string[]; nodes: TopoNode[]; workloads: TopoWorkload[]; edges: TopoEdge[]; warnings: string[] }
+export type SloStatus = { service: string; slo: string; objective: number; budget_remaining: number | null; burn1h: number | null }
+export type Overview = {
+  incidents: { critical: number; warning: number; info: number; acknowledged: number }; slos: SloStatus[]
+  nodes_ready: number | null; nodes_total: number | null; pending_approvals: number; kill_switch: KillSwitch
+}
+export type Resources = { cpu_millis: number; memory_bytes: number }
+export type PodPlacement = { namespace: string; name: string; workload: string; node: string | null; phase: string; requests: Resources; reason: string | null }
+export type NodeStatus = {
+  node: {
+    name: string; conditions: Record<string, string>; capacity: Resources; allocatable: Resources; kubelet_version: string; os_image: string
+    kernel_version: string; taints: string[]; unschedulable: boolean
+  }
+  requested: Resources; requests_from_metrics: boolean; usage: NodeUsage; pods: PodPlacement[]
+}
+export type DeployMark = { workload: string; revision: number; at: string; images: string[]; change_cause: string | null }
+export type WorkloadDetail = {
+  id: string; service: string | null; slos: SloStatus[]; deploys: DeployMark[]
+  proposals: { id: string; incident_id: string; action_id: string; status: string; created_at: string; parameters: Record<string, string> }[]
+}
+export type MetricSeries = { labels: Record<string, string>; points: { at: string; value: number }[] }
+export type MetricRange = { series: string; unit: string; start: string; end: string; step_seconds: number; data: MetricSeries[] }
+export type IncidentChart = { title: string; unit: string | null; start: string; end: string; step_seconds: number; series: MetricSeries[]; deploys: DeployMark[] }
+export type RangeQuery = { series: string; minutes: number; node?: string; workload?: string; client?: string; server?: string; source?: string }
+
+export const views = {
+  overview: () => call<Overview>('GET', '/overview'),
+  topology: (namespace: string) => call<Topology>('GET', `/topology${namespace ? `?namespace=${encodeURIComponent(namespace)}` : ''}`),
+  node: (name: string) => call<NodeStatus>('GET', `/nodes/${encodeURIComponent(name)}`),
+  workload: (id: string) => call<WorkloadDetail>('GET', `/workloads/${id.split('/').map(encodeURIComponent).join('/')}`),
+  chart: (id: string) => call<IncidentChart>('GET', `/incidents/${id}/chart`),
+  range: (q: RangeQuery) => {
+    const params = new URLSearchParams()
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') params.set(k, String(v))
+    return call<MetricRange>('GET', `/metrics/range?${params}`)
+  },
+}

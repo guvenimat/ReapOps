@@ -9,7 +9,9 @@ applies a fix only after a human approves it, through Git pull requests and Argo
 
 Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 
-![Incident list in the ReapOps console](docs/images/console-incidents.png)
+![Overview map in the ReapOps console](docs/images/console-map.png)
+
+*Demo data seeded into a local database; the cluster, topology and metrics are live.*
 
 ## Status
 
@@ -60,7 +62,28 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
   kill switch (`execution_enabled`, on by default) can be flipped from the console header with a reason; the executor of the
   next milestone will check it before every change.
 
-![Incident detail with evidence and timeline](docs/images/console-incident.png)
+- **Overview map.** The console opens on KPI tiles (open incidents by severity, SLO budget left, servers ready, pending
+  approvals, kill switch) and a topology map: each server is a frame with its Deployments and StatefulSets inside, and
+  connections are drawn in the direction of traffic, thicker with more requests per second and coloured (and dashed or dotted)
+  by error ratio. Items with open incidents pulse in their severity colour; an HPA badge shows ready/desired and an active
+  capacity override with its time left. Clicking a server, workload or connection opens a drawer with gauges, one-hour
+  sparklines, conditions, pods, SLOs, deploys, proposals and connections. Filters (namespace, severity, status, kind, service,
+  time range, search) dim the map, filter the incident list and live in the URL, as does the selection. The map refreshes every
+  15 seconds without losing pan and zoom.
+- **Topology sources.** `GET /api/topology` reads nodes, workloads, HPAs and pod placement from Kubernetes, and edges from
+  Tempo service-graph metrics, then OpenTelemetry client metrics (`http_client_*`, `db_client_*`), then the
+  `monitoring.topology.dependencies` list in the chart, marking each edge with its sources. `topology.components` maps OTel
+  service names to workloads and `topology.hide` drops helper workloads. Other read-only views: `/api/overview`,
+  `/api/workloads/{namespace}/{name}` and `/api/incidents/{id}/chart`, which charts the incident's main metric with markers for
+  opened, escalated, deploys, proposals, approvals and overrides.
+
+![Workload drawer on the overview map](docs/images/console-drawer.png)
+
+*Demo data seeded into a local database; the cluster, topology and metrics are live.*
+
+![Incident detail with chart markers, evidence and agent trace](docs/images/console-incident.png)
+
+*Demo data seeded into a local database; the cluster, topology and metrics are live.*
 
 Tested against ReapSeek on a local cluster by stopping its search engine under load: the availability SLO incident opened as a
 warning, escalated to critical within four minutes as the 30-minute window caught up, a latency SLO warning followed from the
@@ -191,3 +214,7 @@ Approval rules are in `approvals` in `values.yaml`, for example `required: { hig
 ## License
 
 Apache 2.0, see [LICENSE](LICENSE).
+
+The console uses [@xyflow/react](https://github.com/xyflow/xyflow) (MIT), [@dagrejs/dagre](https://github.com/dagrejs/dagre)
+(MIT; chosen over elkjs because it is much smaller and a layered left-to-right layout is enough), [uPlot](https://github.com/leeoniya/uPlot)
+(MIT), [lucide-react](https://github.com/lucide-icons/lucide) (ISC), React (MIT) and, for tests, Vitest (MIT).
