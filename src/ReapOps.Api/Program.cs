@@ -43,6 +43,7 @@ builder.Configuration.GetSection("Approvals").Bind(approvals);
 builder.Services.AddSingleton(approvals);
 builder.Services.AddReapOpsInfrastructure(builder.Configuration).AddReapOpsApprovals();
 builder.Services.AddSingleton<OperatorSessions>();
+builder.Services.AddSingleton<LoginThrottle>();
 builder.Services.AddSingleton<IncidentQueries>();
 builder.Services.AddSingleton<AcknowledgeIncident>();
 builder.Services.AddSingleton<ResolveIncident>();

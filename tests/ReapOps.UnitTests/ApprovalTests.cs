@@ -420,6 +420,28 @@ public class OperatorAccountTests
     }
 
     [Fact]
+    public async Task Login_attempts_are_limited_per_name_and_hashing_is_bounded()
+    {
+        using var throttle = new LoginThrottle();
+        for (var i = 0; i < LoginThrottle.AttemptsPerName; i++)
+            Assert.True(throttle.AttemptForName(i % 2 == 0 ? "Ayse" : " ayse ").IsAcquired);
+        using var refused = throttle.AttemptForName("AYSE");
+        Assert.False(refused.IsAcquired);
+        Assert.InRange(LoginThrottle.RetryAfterSeconds(refused), 1, 60);
+        Assert.True(throttle.AttemptForName("Bora").IsAcquired);
+
+        var held = new List<System.Threading.RateLimiting.RateLimitLease>();
+        for (var i = 0; i < LoginThrottle.ConcurrentHashes; i++) held.Add(await throttle.HashingAsync(CancellationToken.None));
+        Assert.All(held, l => Assert.True(l.IsAcquired));
+        var queued = Enumerable.Range(0, LoginThrottle.HashQueue).Select(_ => throttle.HashingAsync(CancellationToken.None).AsTask()).ToList();
+        using var overflow = await throttle.HashingAsync(CancellationToken.None);
+        Assert.False(overflow.IsAcquired);
+        Assert.All(queued, t => Assert.False(t.IsCompleted));
+        held.ForEach(l => l.Dispose());
+        foreach (var t in queued) using (var lease = await t) Assert.True(lease.IsAcquired);
+    }
+
+    [Fact]
     public void Some_way_to_sign_in_must_be_configured() =>
         Assert.Throws<InvalidOperationException>(() => Sessions(accounts: false, shared: false));
 }

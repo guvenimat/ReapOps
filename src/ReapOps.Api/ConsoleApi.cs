@@ -74,8 +74,13 @@ public static class ConsoleApi
         });
 
         var api = app.MapGroup("/api");
-        api.MapPost("/auth/login", (LoginRequest req, OperatorSessions sessions, HttpContext ctx) =>
+        api.MapPost("/auth/login", async Task<IResult> (LoginRequest req, OperatorSessions sessions, LoginThrottle throttle, HttpContext ctx,
+            CancellationToken ct) =>
         {
+            using var nameLease = throttle.AttemptForName(req.Name);
+            if (!nameLease.IsAcquired) return TooManyAttempts(ctx, nameLease);
+            using var hashLease = await throttle.HashingAsync(ct);
+            if (!hashLease.IsAcquired) return TooManyAttempts(ctx, hashLease);
             if (sessions.Login(req.Name, req.Password) is not { } op)
                 return Results.Json(new ErrorView("Wrong name or password"), ApiJsonContext.Default.ErrorView, statusCode: StatusCodes.Status401Unauthorized);
             ctx.Response.Cookies.Append(OperatorSessions.Cookie, sessions.Issue(op, DateTime.UtcNow), new CookieOptions
@@ -157,6 +162,13 @@ public static class ConsoleApi
             var p = Math.Max(page ?? 0, 0);
             return Results.Json(new AuditListView(await queries.AuditAsync(p, size, ct), p, size), ApiJsonContext.Default.AuditListView);
         });
+    }
+
+    static IResult TooManyAttempts(HttpContext ctx, System.Threading.RateLimiting.RateLimitLease lease)
+    {
+        ctx.Response.Headers.RetryAfter = LoginThrottle.RetryAfterSeconds(lease).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Results.Json(new ErrorView("Too many sign-in attempts; try again later"), ApiJsonContext.Default.ErrorView,
+            statusCode: StatusCodes.Status429TooManyRequests);
     }
 
     static IResult NotFound(string message) =>
