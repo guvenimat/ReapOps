@@ -24,7 +24,7 @@ public sealed record Condition(Fingerprint Fingerprint, Severity Severity, strin
 
 public sealed record IncidentOpened(Guid IncidentId, Fingerprint Fingerprint, Severity Severity, string Title, DateTime OccurredAt) : IDomainEvent;
 public sealed record IncidentEscalated(Guid IncidentId, Fingerprint Fingerprint, Severity From, Severity To, string Title, DateTime OccurredAt) : IDomainEvent;
-public sealed record IncidentResolved(Guid IncidentId, Fingerprint Fingerprint, string Reason, string Title, DateTime OccurredAt) : IDomainEvent;
+public sealed record IncidentResolved(Guid IncidentId, Fingerprint Fingerprint, string Reason, string Title, DateTime OccurredAt, string? By = null) : IDomainEvent;
 public sealed record IncidentAcknowledged(Guid IncidentId, string By, DateTime OccurredAt) : IDomainEvent;
 
 public sealed class Incident : AggregateRoot
@@ -118,15 +118,15 @@ public sealed class Incident : AggregateRoot
     {
         EnsureActive();
         if (string.IsNullOrWhiteSpace(by)) throw new DomainException("incident.resolved_by", "Who resolved the incident is required");
-        Close($"resolved by {by.Trim()}", now);
+        Close($"resolved by {by.Trim()}", now, by.Trim());
     }
 
-    void Close(string resolution, DateTime now)
+    void Close(string resolution, DateTime now, string? by = null)
     {
         Status = IncidentStatus.Resolved;
         ResolvedAt = now;
         Resolution = resolution;
-        Raise(new IncidentResolved(Id, Fingerprint, resolution, Title, now));
+        Raise(new IncidentResolved(Id, Fingerprint, resolution, Title, now, by));
     }
 
     void EnsureActive()

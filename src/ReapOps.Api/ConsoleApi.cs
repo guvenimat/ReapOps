@@ -1,29 +1,58 @@
 using System.Text.Json.Serialization;
 using Npgsql;
+using ReapOps.Application.Approvals;
 using ReapOps.Application.Incidents;
 using ReapOps.Application.Ports;
+using ReapOps.Domain.Approvals;
 using ReapOps.Domain.Common;
 using ReapOps.Domain.Incidents;
 
 namespace ReapOps.Api;
 
 public sealed record LoginRequest(string? Name, string? Password);
-public sealed record OperatorView(string Name);
+public sealed record OperatorView(string Name, bool NamedAccount);
 public sealed record ErrorView(string Error);
 public sealed record IncidentListView(IReadOnlyList<IncidentSummary> Incidents);
+public sealed record CreateProposalRequest(Guid? DiagnosisId, string? ActionId, Dictionary<string, string>? Parameters);
+public sealed record DecisionRequest(string? Hash, string? Reason);
+public sealed record KillSwitchRequest(bool ExecutionEnabled, string? Reason);
+public sealed record ProposalView(Guid Id, Guid IncidentId, Guid? DiagnosisId, string ActionId, IReadOnlyDictionary<string, string> Parameters,
+    Domain.Agent.Risk Risk, string Hash, int RequiredApprovals, ProposalStatus Status, string CreatedBy, DateTime CreatedAt, DateTime ExpiresAt,
+    string? ClosedBy, string? CloseReason, DateTime? ClosedAt, IReadOnlyList<Approval> Approvals, string? Blocked)
+{
+    public static ProposalView From(Proposal p, bool namedAccounts) => new(p.Id, p.IncidentId, p.DiagnosisId, p.ActionId, p.Parameters, p.Risk, p.Hash,
+        p.RequiredApprovals, p.Status, p.CreatedBy, p.CreatedAt, p.ExpiresAt, p.ClosedBy, p.CloseReason, p.ClosedAt, p.Approvals,
+        p.Status == ProposalStatus.Pending && p.RequiredApprovals > 1 && !namedAccounts
+            ? $"Needs {p.RequiredApprovals} approvals from named accounts; the shared console login cannot approve it. Configure Console:Operators."
+            : null);
+}
+public sealed record ProposalListView(IReadOnlyList<ProposalView> Proposals, bool NamedAccounts);
+public sealed record ActionListView(IReadOnlyList<Domain.Agent.CatalogAction> Actions);
+public sealed record AuditListView(IReadOnlyList<AuditEntry> Entries, int Page, int PageSize);
 
 public sealed class SeverityConverter() : JsonStringEnumConverter<Severity>(System.Text.Json.JsonNamingPolicy.SnakeCaseLower);
 public sealed class StatusConverter() : JsonStringEnumConverter<IncidentStatus>(System.Text.Json.JsonNamingPolicy.SnakeCaseLower);
 public sealed class ConfidenceConverter() : JsonStringEnumConverter<Domain.Agent.Confidence>(System.Text.Json.JsonNamingPolicy.SnakeCaseLower);
 public sealed class DiagnosisStatusConverter() : JsonStringEnumConverter<Domain.Agent.DiagnosisStatus>(System.Text.Json.JsonNamingPolicy.SnakeCaseLower);
 public sealed class AgentModeConverter() : JsonStringEnumConverter<Domain.Agent.AgentMode>(System.Text.Json.JsonNamingPolicy.SnakeCaseLower);
+public sealed class RiskConverter() : JsonStringEnumConverter<Domain.Agent.Risk>(System.Text.Json.JsonNamingPolicy.SnakeCaseLower);
+public sealed class ProposalStatusConverter() : JsonStringEnumConverter<ProposalStatus>(System.Text.Json.JsonNamingPolicy.SnakeCaseLower);
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, Converters = [typeof(SeverityConverter), typeof(StatusConverter), typeof(ConfidenceConverter), typeof(DiagnosisStatusConverter), typeof(AgentModeConverter)])]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, Converters = [typeof(SeverityConverter), typeof(StatusConverter), typeof(ConfidenceConverter), typeof(DiagnosisStatusConverter), typeof(AgentModeConverter),
+    typeof(RiskConverter), typeof(ProposalStatusConverter)])]
 [JsonSerializable(typeof(LoginRequest))]
 [JsonSerializable(typeof(OperatorView))]
 [JsonSerializable(typeof(ErrorView))]
 [JsonSerializable(typeof(IncidentListView))]
 [JsonSerializable(typeof(IncidentDetail))]
+[JsonSerializable(typeof(CreateProposalRequest))]
+[JsonSerializable(typeof(DecisionRequest))]
+[JsonSerializable(typeof(KillSwitchRequest))]
+[JsonSerializable(typeof(ProposalView))]
+[JsonSerializable(typeof(ProposalListView))]
+[JsonSerializable(typeof(KillSwitchState))]
+[JsonSerializable(typeof(AuditListView))]
+[JsonSerializable(typeof(ActionListView))]
 public sealed partial class ApiJsonContext : JsonSerializerContext;
 
 public static class ConsoleApi
@@ -47,24 +76,23 @@ public static class ConsoleApi
         var api = app.MapGroup("/api");
         api.MapPost("/auth/login", (LoginRequest req, OperatorSessions sessions, HttpContext ctx) =>
         {
-            var name = req.Name?.Trim();
-            if (string.IsNullOrEmpty(name) || name.Length > 60 || req.Password is null || !sessions.CheckPassword(req.Password))
+            if (sessions.Login(req.Name, req.Password) is not { } op)
                 return Results.Json(new ErrorView("Wrong name or password"), ApiJsonContext.Default.ErrorView, statusCode: StatusCodes.Status401Unauthorized);
-            ctx.Response.Cookies.Append(OperatorSessions.Cookie, sessions.Issue(name, DateTime.UtcNow), new CookieOptions
+            ctx.Response.Cookies.Append(OperatorSessions.Cookie, sessions.Issue(op, DateTime.UtcNow), new CookieOptions
             {
                 HttpOnly = true,
                 SameSite = SameSiteMode.Strict,
                 Secure = ctx.Request.IsHttps,
                 MaxAge = OperatorSessions.Lifetime,
             });
-            return Results.Json(new OperatorView(name), ApiJsonContext.Default.OperatorView);
+            return Results.Json(new OperatorView(op.Name, op.NamedAccount), ApiJsonContext.Default.OperatorView);
         });
         api.MapPost("/auth/logout", (HttpContext ctx) =>
         {
             ctx.Response.Cookies.Delete(OperatorSessions.Cookie);
             return Results.NoContent();
         });
-        api.MapGet("/me", (HttpContext ctx) => Results.Json(new OperatorView(Op(ctx).Name), ApiJsonContext.Default.OperatorView));
+        api.MapGet("/me", (HttpContext ctx) => Results.Json(new OperatorView(Op(ctx).Name, Op(ctx).NamedAccount), ApiJsonContext.Default.OperatorView));
 
         api.MapGet("/incidents", async (string? status, IncidentQueries queries, CancellationToken ct) =>
         {
@@ -87,6 +115,70 @@ public static class ConsoleApi
             await Change(() => ack.RunAsync(id, Op(ctx).Name, ct)));
         api.MapPost("/incidents/{id:guid}/resolve", async (Guid id, HttpContext ctx, ResolveIncident resolve, CancellationToken ct) =>
             await Change(() => resolve.RunAsync(id, Op(ctx).Name, ct)));
+
+        api.MapGet("/actions", () => Results.Json(new ActionListView(Domain.Agent.ActionCatalog.All.Where(a => a.Id != Domain.Agent.ActionCatalog.Observe).ToList()),
+            ApiJsonContext.Default.ActionListView));
+        api.MapGet("/incidents/{id:guid}/proposals", async (Guid id, ApprovalQueries queries, OperatorSessions sessions, CancellationToken ct) =>
+            Results.Json(new ProposalListView((await queries.ForIncidentAsync(id, ct)).Select(p => ProposalView.From(p, sessions.NamedAccounts)).ToList(),
+                sessions.NamedAccounts), ApiJsonContext.Default.ProposalListView));
+        api.MapPost("/incidents/{id:guid}/proposals", async Task<IResult> (Guid id, CreateProposalRequest req, HttpContext ctx, CreateProposal create,
+            OperatorSessions sessions, ILoggerFactory logs, CancellationToken ct) => await Decide(async () =>
+        {
+            var request = new ProposalRequest(req.DiagnosisId, req.ActionId ?? "", req.Parameters ?? []);
+            if (await create.RunAsync(id, request, Op(ctx).Name, ct) is not { } created) return NotFound("Incident not found");
+            if (created.NotifyError is { } error)
+                logs.CreateLogger("ReapOps.Api.Proposals").LogWarning("Proposal {Proposal} was created but the email failed: {Error}", created.Proposal.Id, error);
+            return Results.Json(ProposalView.From(created.Proposal, sessions.NamedAccounts), ApiJsonContext.Default.ProposalView,
+                statusCode: StatusCodes.Status201Created);
+        }));
+        api.MapPost("/proposals/{id:guid}/approve", async Task<IResult> (Guid id, DecisionRequest req, HttpContext ctx, ApproveProposal approve, OperatorSessions sessions,
+            CancellationToken ct) => await Decide(async () =>
+                await approve.RunAsync(id, new Approver(Op(ctx).Name, Op(ctx).NamedAccount), req.Hash ?? "", ct) is { } p
+                    ? Results.Json(ProposalView.From(p, sessions.NamedAccounts), ApiJsonContext.Default.ProposalView)
+                    : NotFound("Proposal not found")));
+        api.MapPost("/proposals/{id:guid}/reject", async Task<IResult> (Guid id, DecisionRequest req, HttpContext ctx, RejectProposal reject, OperatorSessions sessions,
+            CancellationToken ct) => await Decide(async () =>
+                await reject.RunAsync(id, Op(ctx).Name, req.Hash ?? "", req.Reason ?? "", ct) is { } p
+                    ? Results.Json(ProposalView.From(p, sessions.NamedAccounts), ApiJsonContext.Default.ProposalView)
+                    : NotFound("Proposal not found")));
+
+        api.MapGet("/settings/kill-switch", async (ApprovalQueries queries, CancellationToken ct) =>
+            Results.Json(await queries.KillSwitchAsync(ct), ApiJsonContext.Default.KillSwitchState));
+        api.MapPost("/settings/kill-switch", async Task<IResult> (KillSwitchRequest req, HttpContext ctx, SetKillSwitch set, ApprovalQueries queries,
+            CancellationToken ct) => await Decide(async () =>
+        {
+            await set.RunAsync(req.ExecutionEnabled, Op(ctx).Name, req.Reason, ct);
+            return Results.Json(await queries.KillSwitchAsync(ct), ApiJsonContext.Default.KillSwitchState);
+        }));
+
+        api.MapGet("/audit", async (int? page, int? page_size, ApprovalQueries queries, CancellationToken ct) =>
+        {
+            var size = Math.Clamp(page_size ?? 50, 1, ApprovalQueries.MaxPageSize);
+            var p = Math.Max(page ?? 0, 0);
+            return Results.Json(new AuditListView(await queries.AuditAsync(p, size, ct), p, size), ApiJsonContext.Default.AuditListView);
+        });
+    }
+
+    static IResult NotFound(string message) =>
+        Results.Json(new ErrorView(message), ApiJsonContext.Default.ErrorView, statusCode: StatusCodes.Status404NotFound);
+
+    public static int StatusFor(DomainException ex) => ex.Code switch
+    {
+        "proposal.action" or "proposal.parameters" or "proposal.reason" or "proposal.diagnosis" or "kill_switch.reason" => StatusCodes.Status400BadRequest,
+        "approval.named_accounts_required" => StatusCodes.Status403Forbidden,
+        _ => StatusCodes.Status409Conflict,
+    };
+
+    static async Task<IResult> Decide(Func<Task<IResult>> action)
+    {
+        try
+        {
+            return await action();
+        }
+        catch (DomainException ex)
+        {
+            return Results.Json(new ErrorView(ex.Message), ApiJsonContext.Default.ErrorView, statusCode: StatusFor(ex));
+        }
     }
 
     static Operator Op(HttpContext ctx) => (Operator)ctx.Items[nameof(Operator)]!;

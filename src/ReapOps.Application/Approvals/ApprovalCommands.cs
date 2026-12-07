@@ -1,0 +1,146 @@
+using System.Globalization;
+using ReapOps.Application.Diagnosis;
+using ReapOps.Application.Ports;
+using ReapOps.Domain.Approvals;
+using ReapOps.Domain.Common;
+using ReapOps.Domain.Incidents;
+
+namespace ReapOps.Application.Approvals;
+
+public sealed record ProposalRequest(Guid? DiagnosisId, string ActionId, IReadOnlyDictionary<string, string> Parameters);
+
+public sealed record CreatedProposal(Proposal Proposal, string? NotifyError);
+
+public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader diagnoses, IProposalStore store, INotifier notifier, IClock clock,
+    ApprovalOptions options)
+{
+    public async Task<CreatedProposal?> RunAsync(Guid incidentId, ProposalRequest request, string by, CancellationToken ct)
+    {
+        if (await incidents.GetAsync(incidentId, ct) is not { } incident) return null;
+        if (!incident.IsActive) throw new DomainException("proposal.incident_resolved", "The incident is resolved; nothing can be proposed for it");
+        if (request.DiagnosisId is { } diagnosisId && (await diagnoses.ForIncidentAsync(incidentId, ct)).All(d => d.Id != diagnosisId))
+            throw new DomainException("proposal.diagnosis", "The diagnosis does not belong to this incident");
+        var now = clock.UtcNow;
+        var proposal = Proposal.Create(Guid.CreateVersion7(now), incidentId, request.DiagnosisId, request.ActionId, request.Parameters, by,
+            options.Policy(), now);
+        await store.SaveAsync(proposal, ct);
+        try
+        {
+            await notifier.NotifyAsync(Compose(incident, proposal, options.ConsoleUrl), ct);
+            return new CreatedProposal(proposal, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new CreatedProposal(proposal, ex.Message);
+        }
+    }
+
+    public static Notification Compose(Incident incident, Proposal p, string consoleUrl)
+    {
+        var url = $"{consoleUrl.TrimEnd('/')}/#/incidents/{incident.Id}";
+        var parameters = string.Join("\n", p.Parameters.Select(kv => $"  {kv.Key} = {kv.Value}"));
+        var body = $"""
+            {p.CreatedBy} proposed {p.ActionId} for incident "{incident.Title}".
+
+            Parameters:
+            {parameters}
+
+            Risk: {p.Risk.ToString().ToLowerInvariant()}
+            Approvals needed: {p.RequiredApprovals.ToString(CultureInfo.InvariantCulture)}
+            Expires: {p.ExpiresAt.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC
+            Proposal hash: {p.Hash[..12]}
+
+            Review it in the console after signing in: {url}
+            Approving is only possible from the console; this message cannot approve anything.
+            """;
+        return new Notification(incident.Id, "proposal", incident.Severity, incident.Fingerprint.Service,
+            $"[proposal] {incident.Fingerprint.Service}: {p.ActionId} needs approval", body);
+    }
+}
+
+public sealed class ApproveProposal(IProposalReader reader, IProposalStore store, IIncidentReader incidents, IClock clock)
+{
+    public async Task<Proposal?> RunAsync(Guid id, Approver who, string hash, CancellationToken ct)
+    {
+        if (await reader.GetAsync(id, ct) is not { } proposal) return null;
+        if (await ExpireIfIncidentResolvedAsync(proposal, incidents, store, clock.UtcNow, ct))
+            throw new DomainException("proposal.incident_resolved", "The incident was resolved, so the proposal expired");
+        if (proposal.RequiredApprovals > 1 && !who.NamedAccount)
+            throw new DomainException("approval.named_accounts_required",
+                $"This proposal needs {proposal.RequiredApprovals} approvals from named accounts; the shared console login cannot approve it. Configure Console:Operators.");
+        proposal.Approve(who.Name, hash, clock.UtcNow);
+        await store.SaveAsync(proposal, ct);
+        return proposal;
+    }
+
+    internal static async Task<bool> ExpireIfIncidentResolvedAsync(Proposal proposal, IIncidentReader incidents, IProposalStore store, DateTime now,
+        CancellationToken ct)
+    {
+        if (proposal.Status != ProposalStatus.Pending) return false;
+        var incident = await incidents.GetAsync(proposal.IncidentId, ct);
+        if (incident is { IsActive: true }) return false;
+        proposal.Expire(now, true);
+        await store.SaveAsync(proposal, ct);
+        return true;
+    }
+}
+
+public sealed class RejectProposal(IProposalReader reader, IProposalStore store, IIncidentReader incidents, IClock clock)
+{
+    public async Task<Proposal?> RunAsync(Guid id, string by, string hash, string reason, CancellationToken ct)
+    {
+        if (await reader.GetAsync(id, ct) is not { } proposal) return null;
+        if (await ApproveProposal.ExpireIfIncidentResolvedAsync(proposal, incidents, store, clock.UtcNow, ct))
+            throw new DomainException("proposal.incident_resolved", "The incident was resolved, so the proposal expired");
+        proposal.Reject(by, hash, reason, clock.UtcNow);
+        await store.SaveAsync(proposal, ct);
+        return proposal;
+    }
+}
+
+public sealed class ExpireProposals(IProposalReader reader, IProposalStore store, IIncidentReader incidents, IClock clock)
+{
+    public async Task<int> RunAsync(CancellationToken ct)
+    {
+        var expired = 0;
+        foreach (var proposal in await reader.PendingAsync(ct))
+        {
+            var incident = await incidents.GetAsync(proposal.IncidentId, ct);
+            if (!proposal.Expire(clock.UtcNow, incident is not { IsActive: true })) continue;
+            try
+            {
+                await store.SaveAsync(proposal, ct);
+                expired++;
+            }
+            catch (DomainException)
+            {
+            }
+        }
+        return expired;
+    }
+}
+
+public sealed class SetKillSwitch(IExecutionGateStore store, IClock clock)
+{
+    public async Task RunAsync(bool executionEnabled, string by, string? reason, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(by)) throw new DomainException("kill_switch.by", "Who changed the kill switch is required");
+        if (string.IsNullOrWhiteSpace(reason)) throw new DomainException("kill_switch.reason", "A reason is required to change the kill switch");
+        await store.SetExecutionEnabledAsync(executionEnabled, by.Trim(), reason.Trim(), clock.UtcNow, ct);
+    }
+}
+
+public sealed class ApprovalQueries(IProposalReader proposals, IExecutionGate gate, IAuditReader audit)
+{
+    public const int MaxPageSize = 200;
+
+    public Task<IReadOnlyList<Proposal>> ForIncidentAsync(Guid incidentId, CancellationToken ct) => proposals.ForIncidentAsync(incidentId, ct);
+
+    public Task<KillSwitchState> KillSwitchAsync(CancellationToken ct) => gate.KillSwitchAsync(ct);
+
+    public Task<IReadOnlyList<AuditEntry>> AuditAsync(int page, int pageSize, CancellationToken ct)
+    {
+        var size = Math.Clamp(pageSize, 1, MaxPageSize);
+        return audit.ListAsync(Math.Max(page, 0) * size, size, ct);
+    }
+}

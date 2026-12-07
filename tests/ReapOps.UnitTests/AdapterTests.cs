@@ -52,7 +52,7 @@ public class AdapterTests
         }).Build();
         var sessions = new OperatorSessions(cfg);
         var now = new DateTime(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc);
-        var cookie = sessions.Issue("Ayse Y.", now);
+        var cookie = sessions.Issue(new Operator("Ayse Y.", false), now);
 
         Assert.Equal("Ayse Y.", sessions.Read(cookie, now.AddHours(1))?.Name);
         Assert.Null(sessions.Read(cookie, now.AddHours(13)));

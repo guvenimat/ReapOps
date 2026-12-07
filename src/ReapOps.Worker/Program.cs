@@ -1,4 +1,5 @@
 using Npgsql;
+using ReapOps.Application.Approvals;
 using ReapOps.Application.Detection;
 using ReapOps.Application.Diagnosis;
 using ReapOps.Infrastructure.Agent;
@@ -20,10 +21,14 @@ builder.Services.AddSingleton(monitoring);
 var agent = new AgentOptions();
 builder.Configuration.GetSection("Agent").Bind(agent);
 builder.Services.AddSingleton(agent);
-builder.Services.AddReapOpsInfrastructure(builder.Configuration).AddReapOpsSignals().AddReapOpsAgent();
+var approvals = new ApprovalOptions();
+builder.Configuration.GetSection("Approvals").Bind(approvals);
+builder.Services.AddSingleton(approvals);
+builder.Services.AddReapOpsInfrastructure(builder.Configuration).AddReapOpsSignals().AddReapOpsAgent().AddReapOpsApprovals();
 builder.Services.AddSingleton<DetectIncidents>();
 builder.Services.AddHostedService<DetectionLoop>();
 builder.Services.AddHostedService<DiagnosisLoop>();
+builder.Services.AddHostedService<ProposalExpiryLoop>();
 
 var app = builder.Build();
 if (args.Contains("migrate"))
