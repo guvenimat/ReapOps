@@ -45,11 +45,13 @@ if (args is ["eval", var directory, ..])
         Environment.ExitCode = 2;
         return;
     }
-    var report = await app.Services.GetRequiredService<EvaluateDiagnoses>().RunAsync(EvalCases.Load(directory), CancellationToken.None);
+    var repeatAt = Array.IndexOf(args, "--repeat");
+    var repeat = repeatAt >= 0 && repeatAt + 1 < args.Length && int.TryParse(args[repeatAt + 1], out var r) && r > 0 ? r : 1;
+    var report = await app.Services.GetRequiredService<EvaluateDiagnoses>().RunAsync(EvalCases.Load(directory), CancellationToken.None, repeat);
     var verbose = args.Contains("--verbose");
     foreach (var s in report.Scores)
     {
-        Console.WriteLine($"{(s.Passed ? "PASS" : "FAIL")}  {s.Case}: action {s.FirstAction}, no forbidden {s.AvoidedForbidden}, root cause {s.RootCause}, grounded {s.Grounded}, {s.Status}, {s.ToolCalls} calls, {s.InputTokens}+{s.OutputTokens} tokens ({s.Diagnosis?.CachedInputTokens ?? 0} cached); {s.Detail}");
+        Console.WriteLine($"{(s.Passed ? "PASS" : "FAIL")}  {s.Case}{(repeat > 1 ? $" #{s.Run}" : "")}: action {s.FirstAction}, no forbidden {s.AvoidedForbidden}, root cause {s.RootCause}, grounded {s.Grounded}, {s.Status}, {s.ToolCalls} calls, {s.InputTokens}+{s.OutputTokens} tokens ({s.Diagnosis?.CachedInputTokens ?? 0} cached); {s.Detail}");
         if (!verbose) continue;
         foreach (var t in s.Trace ?? []) Console.WriteLine($"    tool  {t}");
         if (s.Diagnosis is not { } d) continue;
@@ -58,6 +60,12 @@ if (args is ["eval", var directory, ..])
         foreach (var o in d.Options) Console.WriteLine($"    option      {o.ActionId} {string.Join(", ", o.Parameters.Select(p => $"{p.Key}={p.Value}"))}: {o.Rationale}");
         foreach (var a in d.Alternatives) Console.WriteLine($"    ruled out   {a.Hypothesis}: {a.Why}");
         foreach (var n in d.Notes) Console.WriteLine($"    note        {n}");
+    }
+    if (repeat > 1)
+    {
+        foreach (var c in report.Cases)
+            Console.WriteLine($"{c.Case}: pass@1 {c.PassAt1:0.00} ({c.Passed}/{c.Runs}), pass^{repeat} {(c.PassAll ? "yes" : "no")}");
+        Console.WriteLine($"pass@1 {report.PassAt1:0.00}, pass^{repeat} {report.PassAll}/{report.Cases.Count} cases");
     }
     Console.WriteLine($"{report.Passed}/{report.Scores.Count} passed ({report.Model}, prompt {report.PromptVersion})");
     Environment.ExitCode = report.Passed == report.Scores.Count ? 0 : 1;

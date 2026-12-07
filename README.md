@@ -57,9 +57,10 @@ timeouts, and an earlier "cannot read metrics" incident resolved itself once Pro
 
 ## The diagnosis agent
 
-When an incident opens or escalates, the agent gets a brief (the detection evidence) and four read-only tools: `list_metrics`
+When an incident opens or escalates, the agent gets a brief (the detection evidence) and five read-only tools: `list_metrics`
 (which metrics exist), `query_metrics` (PromQL now or in the past), `workload_status` (autoscalers and pod states of a watched
-namespace) and `incident_history`. It
+namespace), `recent_deploys` (the latest rollouts per deployment from its ReplicaSets: revision, time, images and the image
+before, ready replicas) and `incident_history`. It
 submits one structured diagnosis: summary, root cause, confidence, evidence claims that cite the tool calls they come from, the
 hypotheses it ruled out, and at most three options from the action catalog.
 
@@ -75,10 +76,23 @@ Guardrails are code, not prompt text:
 - New behaviour starts in **shadow mode**: diagnoses are stored and visible in the console, labelled as not reviewed, and never
   sent in notifications.
 
-The evaluation set in [`eval/cases`](eval/cases) replays recorded tool outputs for four situations where the obvious answer is
-wrong in some of them: a search engine outage (scaling would not help), a bot flood (traffic up, orders flat), real demand on a
-campaign day (here scaling is right), and a memory leak after a deploy. `ReapOps.Worker eval eval/cases` scores the first option,
-forbidden options, root-cause terms and grounding per case.
+The evaluation set in [`eval/cases`](eval/cases) replays recorded tool outputs for six situations where the obvious answer is
+wrong in some of them:
+
+| Case | Situation | Expected first option | Must not propose |
+|---|---|---|---|
+| 01 | Search engine down, availability burning | `observe` or `rollback_deployment` | more replicas, more api resources, blocks |
+| 02 | Bot flood: api at its ceiling, requests up, orders flat | `tighten_rate_limit` or `enable_challenge` | resources, rollback, code fix |
+| 03 | Real demand on a campaign day: requests and orders up together | `raise_max_replicas` | traffic controls, code fix |
+| 04 | Worker memory grows after a rollout three hours earlier | `rollback_deployment` | traffic controls |
+| 05 | Database connection pool exhausted: api at its ceiling, latency burning, pool at 100%, DB CPU fine, no rollout | `observe`, `code_fix` or `raise_resources` for postgres | more replicas (more pods mean more connections), rollback, traffic blocks |
+| 06 | Bad rollout 12 minutes ago: 5xx on one route since then, traffic flat, pods healthy | `rollback_deployment` for `api` | more replicas, network blocks |
+
+Recorded outputs can be time-dependent (`min_minutes_ago`), relative to the run (`{ago:12m}`), or require several terms
+(`match: "a&b"`); a rule like `rollback_deployment:api` also checks the workload parameter. The brief alone does not settle any
+case: the agent has to call tools. `ReapOps.Worker eval <cases dir> [--verbose] [--repeat N]` scores the first option, forbidden
+options, root-cause terms and grounding per case; with `--repeat N` every case runs N times and the report adds pass@1 (the
+mean pass rate) and pass^N (cases that passed every run), because a single run of a sampling model is a noisy measurement.
 
 The model sits behind a provider-neutral port ([ADR 0009](docs/adr/0009-provider-neutral-model-port.md)); the first adapter speaks
 the OpenAI-compatible chat completions API, so Gemini, OpenAI, Groq, OpenRouter or a local server are a configuration change.
