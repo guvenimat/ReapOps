@@ -33,9 +33,11 @@ public sealed class ExecutionOptions
 public sealed record ExecutionRunResult(int Created, int Changed, IReadOnlyList<string> Errors);
 
 public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecutionStore store, IProposalReader proposals, IExecutionGate gate,
-    ICapacityOverrideCreator creator, ICapacityReader overrides, IClock clock, CapacityOptions capacity, ExecutionOptions options)
+    ICapacityOverrideCreator creator, ICapacityReader overrides, IClock clock, CapacityOptions capacity, ExecutionOptions options,
+    IIncidentReader incidents, INotifier notifier)
 {
     public const string Actor = "reapops-executor";
+    public const string Reverted = "capacity override reverted by someone else";
     public const string Unsupported = "no executor for this action yet; apply it by hand";
 
     public async Task<ExecutionRunResult> RunAsync(CancellationToken ct)
@@ -67,8 +69,12 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
             {
                 var (status, message) = Execution.Mirror(await overrides.OverrideAsync(ns, name, ct));
                 if (status == e.Status && (message is null || message == e.Message)) continue;
-                await store.SaveAsync(e with { Status = status, Message = message ?? e.Message, UpdatedAt = clock.UtcNow }, Actor, ct);
+                var reverted = e.Status == ExecutionStatus.Applied && status == ExecutionStatus.Failed;
+                if (reverted) message = $"{Reverted}: {message}";
+                var saved = e with { Status = status, Message = message ?? e.Message, UpdatedAt = clock.UtcNow };
+                await store.SaveAsync(saved, Actor, ct);
                 changed++;
+                if (reverted) await NotifyRevertedAsync(saved, ct, errors);
             }
             catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException && !ct.IsCancellationRequested)
             {
@@ -76,6 +82,30 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
             }
         }
         return new ExecutionRunResult(created, changed, errors);
+    }
+
+    async Task NotifyRevertedAsync(Execution e, CancellationToken ct, List<string> errors)
+    {
+        var incident = await incidents.GetAsync(e.IncidentId, ct);
+        var service = incident?.Fingerprint.Service ?? e.Target ?? "capacity";
+        var body = $"""
+            The capacity override {e.OverrideRef} on {e.Target} was reverted by someone else while it was applied.
+
+            {e.Message}
+
+            ReapOps did not fight the change: nothing was restored and the autoscaler annotations were left for a human.
+            Check who changed the autoscaler (for example an Argo CD sync without RespectIgnoreDifferences) before proposing again.
+            Proposal hash: {e.ProposalHash[..12]}
+            """;
+        try
+        {
+            await notifier.NotifyAsync(new Notification(e.IncidentId, "capacity", incident?.Severity ?? Domain.Incidents.Severity.Warning, service,
+                $"[capacity] {e.Target}: {Reverted}", body), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            errors.Add($"notify {e.OverrideRef}: {ex.Message}");
+        }
     }
 
     async Task<Execution?> DecideAsync(Proposal p, Execution? before, bool enabled, CancellationToken ct)

@@ -18,7 +18,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
 | 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `high` effort); prompt 2026-11-06.4 scores 4/4 on the evaluation set |
-| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: proposals and approvals, no execution yet |
+| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`; verification planned |
 | 5. Code fixes: pull requests, canary deploys, rollback | planned |
 
 ## What works today
@@ -54,6 +54,24 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 Tested against ReapSeek on a local cluster by stopping its search engine under load: the availability SLO incident opened as a
 warning, escalated to critical within four minutes as the 30-minute window caught up, a latency SLO warning followed from the
 timeouts, and an earlier "cannot read metrics" incident resolved itself once Prometheus had been reachable for ten minutes.
+
+## Capacity overrides
+
+An approved `raise_max_replicas` proposal becomes a `CapacityOverride` resource (`ops.reapops.dev/v1alpha1`) created by the worker.
+The `reapops-controller` raises the autoscaler's `maxReplicas` within a configured hard cap and restores it at expiry or deletion;
+a separate sweeper CronJob restores expired overrides if the controller is down
+([ADR 0010](docs/adr/0010-minimal-polling-controller.md)). Caps live in the chart values (`capacity.hardCaps`, `capacity.maxTtl`);
+an autoscaler without a cap cannot be raised.
+
+The controller never fights other writers. If someone else changes the ceiling while an override is applied, the override goes
+`Failed`, nothing is restored, the incident timeline records it and an email says "capacity override reverted by someone else".
+Once that override is deleted, the controller and the sweeper remove its leftover `ops.reapops.dev/*` annotations from the autoscaler
+(without touching `maxReplicas`), so later overrides are not blocked.
+
+With Argo CD, the watched application must ignore `spec.maxReplicas` and the `ops.reapops.dev/*` annotations on the autoscaler and
+sync with `RespectIgnoreDifferences=true`. Automated syncs use the application's sync options, but a sync started from the CLI or
+the API with its own options must keep `RespectIgnoreDifferences=true`: without it Argo CD writes the Git ceiling back, which undoes
+an active override and ReapOps marks it `Failed`.
 
 ## The diagnosis agent
 

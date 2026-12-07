@@ -89,6 +89,8 @@ public static class CapacityRules
 {
     public static bool IsAppliedBy(CapacityOverride o, HpaState? hpa) => hpa?.OverrideAnnotation == o.Ref;
 
+    public static bool IsStaleOwner(CapacityOverride o) => o.IsTerminal && o.Deleting;
+
     public static RestoreOutcome Restore(CapacityOverride o, HpaState? hpa)
     {
         if (hpa is null || !IsAppliedBy(o, hpa)) return RestoreOutcome.AlreadyRestored;

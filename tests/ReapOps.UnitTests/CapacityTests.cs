@@ -87,6 +87,13 @@ public class ReconcileOverridesTests
             return Task.CompletedTask;
         }
 
+        public Task ClearAnnotationsAsync(HpaState hpa, CancellationToken ct)
+        {
+            Calls.Add($"clear {hpa.Name}");
+            Hpas[$"{hpa.Namespace}/{hpa.Name}"] = hpa with { OriginalMaxAnnotation = null, OverrideAnnotation = null };
+            return Task.CompletedTask;
+        }
+
         public Task SetStatusAsync(CapacityOverride o, OverrideStatus status, CancellationToken ct)
         {
             if (Overrides.ContainsKey(o.Name)) Overrides[o.Name] = Overrides[o.Name] with { Status = status };
@@ -250,6 +257,44 @@ public class ReconcileOverridesTests
     }
 
     [Fact]
+    public async Task Deleting_a_failed_override_clears_its_stale_annotations_without_touching_the_ceiling()
+    {
+        Add("raise", minutes: 5);
+        await _reconcile.RunAsync(CancellationToken.None);
+        _cluster.Hpas["shop/api"] = Api with { MaxReplicas = 2 };
+        await _reconcile.RunAsync(CancellationToken.None);
+        Assert.Equal(OverridePhase.Failed, Phase("raise"));
+        Assert.Equal("shop/raise", Api.OverrideAnnotation);
+
+        _cluster.Overrides["raise"] = _cluster.Overrides["raise"] with { Deleting = true };
+        var result = await _reconcile.RunAsync(CancellationToken.None);
+        Assert.Empty(_cluster.Overrides);
+        Assert.Equal((1, 2, (string?)null, (int?)null), (result.Cleared, Api.MaxReplicas, Api.OverrideAnnotation, Api.OriginalMaxAnnotation));
+        var row = Assert.Single(_audit.Rows, r => r.Action == "capacity.annotations_cleared");
+        Assert.Equal(("shop/api", "shop/raise no longer exists"), (row.Target, row.Reason));
+        Assert.DoesNotContain(_cluster.Calls, c => c.StartsWith("restore", StringComparison.Ordinal));
+
+        Add("again", max: 3);
+        await _reconcile.RunAsync(CancellationToken.None);
+        Assert.Equal((OverridePhase.Applied, 3), (Phase("again"), Api.MaxReplicas));
+    }
+
+    [Fact]
+    public async Task The_sweeper_clears_annotations_of_a_missing_override_but_keeps_live_ones()
+    {
+        _cluster.Hpas["shop/api"] = Api with { MaxReplicas = 4, OriginalMaxAnnotation = 2, OverrideAnnotation = "shop/gone" };
+        var swept = await _reconcile.SweepAsync(CancellationToken.None);
+        Assert.Equal((1, 4, (string?)null), (swept.Cleared, Api.MaxReplicas, Api.OverrideAnnotation));
+
+        _cluster.Hpas["shop/api"] = Api with { MaxReplicas = 2 };
+        Add("live");
+        await _reconcile.RunAsync(CancellationToken.None);
+        _cluster.Overrides["live"] = _cluster.Overrides["live"] with { Status = _cluster.Overrides["live"].Status! with { Phase = OverridePhase.Failed } };
+        swept = await _reconcile.SweepAsync(CancellationToken.None);
+        Assert.Equal((0, "shop/live"), (swept.Cleared, Api.OverrideAnnotation));
+    }
+
+    [Fact]
     public async Task A_crash_between_patch_and_status_is_recovered_without_a_second_patch()
     {
         Add("raise");
@@ -397,7 +442,34 @@ public class ExecuteApprovedProposalsTests
     readonly ExecuteApprovedProposals _execute;
 
     public ExecuteApprovedProposalsTests() => _execute = new ExecuteApprovedProposals(_store, _store, _store, _gate, _cluster, _cluster, _clock,
-        new CapacityOptions { Namespaces = ["shop"], HardCaps = new() { ["shop/api"] = 8, ["other/api"] = 8 } }, new ExecutionOptions());
+        new CapacityOptions { Namespaces = ["shop"], HardCaps = new() { ["shop/api"] = 8, ["other/api"] = 8 } }, new ExecutionOptions(), _incidents, _notifier);
+
+    sealed class Incidents : IIncidentReader
+    {
+        public readonly Dictionary<Guid, ReapOps.Domain.Incidents.Incident> All = [];
+        public Task<IReadOnlyList<ReapOps.Domain.Incidents.Incident>> ActiveAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ReapOps.Domain.Incidents.Incident>>(All.Values.ToList());
+        public Task<ReapOps.Domain.Incidents.Incident?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(All.GetValueOrDefault(id));
+        public Task<IReadOnlyList<IncidentSummary>> ListAsync(ReapOps.Domain.Incidents.IncidentStatus? status, int limit, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<IncidentSummary>>([]);
+        public Task<IReadOnlyList<TimelineEntry>> TimelineAsync(Guid id, CancellationToken ct) => Task.FromResult<IReadOnlyList<TimelineEntry>>([]);
+        public Task<IReadOnlyList<ReapOps.Domain.Incidents.MaintenanceWindow>> MaintenanceWindowsAsync(DateTime at, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ReapOps.Domain.Incidents.MaintenanceWindow>>([]);
+        public Task<int> NotificationsSinceAsync(DateTime since, CancellationToken ct) => Task.FromResult(0);
+    }
+
+    sealed class Notifier : INotifier
+    {
+        public readonly List<Notification> Sent = [];
+        public Task NotifyAsync(Notification notification, CancellationToken ct)
+        {
+            Sent.Add(notification);
+            return Task.CompletedTask;
+        }
+    }
+
+    readonly Incidents _incidents = new();
+    readonly Notifier _notifier = new();
 
     Proposal Approved(string action = "raise_max_replicas", Dictionary<string, string>? parameters = null)
     {
@@ -450,6 +522,25 @@ public class ExecuteApprovedProposalsTests
     }
 
     [Fact]
+    public async Task An_applied_override_reverted_by_someone_else_is_recorded_and_emailed_once()
+    {
+        var p = Approved();
+        await Run();
+        var o = Assert.Single(_cluster.Overrides.Values);
+        _cluster.Overrides[o.Ref] = o with { Status = new OverrideStatus(OverridePhase.Applied, 2, Start, null, "maxReplicas raised from 2 to 6") };
+        await Run();
+        _cluster.Overrides[o.Ref] = o with { Status = new OverrideStatus(OverridePhase.Failed, 2, Start, null, "the autoscaler shop/api was changed by someone else") };
+        await Run();
+        await Run();
+        Assert.Equal(ExecutionStatus.Failed, Of(p).Status);
+        Assert.StartsWith(ExecuteApprovedProposals.Reverted, Of(p).Message);
+        var mail = Assert.Single(_notifier.Sent);
+        Assert.Equal((IncidentId, "capacity"), (mail.IncidentId, mail.Kind));
+        Assert.Contains(ExecuteApprovedProposals.Reverted, mail.Subject);
+        Assert.Contains("RespectIgnoreDifferences", mail.Body);
+    }
+
+    [Fact]
     public async Task A_rejected_or_deleted_override_closes_the_execution()
     {
         var p = Approved();
@@ -458,6 +549,7 @@ public class ExecuteApprovedProposalsTests
         _cluster.Overrides[o.Ref] = o with { Status = new OverrideStatus(OverridePhase.Rejected, Message: "another override is already active") };
         await Run();
         Assert.Equal((ExecutionStatus.Rejected, "another override is already active"), (Of(p).Status, Of(p).Message));
+        Assert.Empty(_notifier.Sent);
 
         var q = Approved(parameters: new() { ["workload"] = "api", ["max_replicas"] = "7", ["hours"] = "1" });
         await Run();

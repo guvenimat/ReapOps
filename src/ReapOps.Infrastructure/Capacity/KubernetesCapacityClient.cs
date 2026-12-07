@@ -65,6 +65,19 @@ public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityRead
     public Task RestoreAsync(HpaState hpa, int originalMaxReplicas, CancellationToken ct) =>
         _k8s.SendAsync(HttpMethod.Patch, HpaPath(hpa.Namespace, hpa.Name), HpaPatch(originalMaxReplicas, null, null), ct);
 
+    public Task ClearAnnotationsAsync(HpaState hpa, CancellationToken ct) =>
+        _k8s.SendAsync(HttpMethod.Patch, HpaPath(hpa.Namespace, hpa.Name), AnnotationsCleared(), ct, notFoundIsNull: true);
+
+    public static string AnnotationsCleared() => Json(w =>
+    {
+        w.WriteStartObject("metadata");
+        w.WriteStartObject("annotations");
+        w.WriteNull(HpaState.OriginalAnnotation);
+        w.WriteNull(HpaState.OverrideRefAnnotation);
+        w.WriteEndObject();
+        w.WriteEndObject();
+    });
+
     public Task SetStatusAsync(CapacityOverride o, OverrideStatus status, CancellationToken ct) =>
         _k8s.SendAsync(HttpMethod.Patch, $"{OverridesPath(o.Namespace)}/{o.Name}/status", StatusPatch(status), ct, notFoundIsNull: true);
 
