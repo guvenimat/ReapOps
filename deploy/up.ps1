@@ -36,9 +36,10 @@ if (-not $SkipBuild) {
     Step "Building images"
     Run { docker build -t reapops-api:local -f (Join-Path $root "Dockerfile.api") $root }
     Run { docker build -t reapops-worker:local -f (Join-Path $root "src\ReapOps.Worker\Dockerfile") (Join-Path $root "src") }
+    Run { docker build -t reapops-controller:local -f (Join-Path $root "src\ReapOps.Controller\Dockerfile") (Join-Path $root "src") }
 }
 Step "Importing images into the cluster"
-Run { k3d image import reapops-api:local reapops-worker:local --cluster $Cluster }
+Run { k3d image import reapops-api:local reapops-worker:local reapops-controller:local --cluster $Cluster }
 
 Step "Creating the namespace and secrets"
 Run { kubectl create namespace reapops --dry-run=client -o yaml | kubectl apply -f - | Out-Null }

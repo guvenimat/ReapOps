@@ -33,7 +33,7 @@ Rules:
 - No generic repository; each aggregate has its own store port.
 - Simple reads (lists for the UI, settings) do not get a use case class; they are query services in Application.
 - The rules are enforced by architecture tests (NetArchTest), including "nothing in the diagnosis path references a write port".
-- The `CapacityOverride` controller is written in .NET (KubeOps) rather than Go, so the hard-cap and expiry rules live in
+- The `CapacityOverride` controller is written in .NET (KubeOps; superseded by ADR 0010: a minimal polling controller without KubeOps) rather than Go, so the hard-cap and expiry rules live in
   one Domain project shared by the policy engine and the controller.
 
 ## Consequences

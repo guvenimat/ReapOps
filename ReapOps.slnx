@@ -5,6 +5,7 @@
     <Project Path="src/ReapOps.Infrastructure/ReapOps.Infrastructure.csproj" />
     <Project Path="src/ReapOps.Api/ReapOps.Api.csproj" />
     <Project Path="src/ReapOps.Worker/ReapOps.Worker.csproj" />
+    <Project Path="src/ReapOps.Controller/ReapOps.Controller.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/ReapOps.UnitTests/ReapOps.UnitTests.csproj" />

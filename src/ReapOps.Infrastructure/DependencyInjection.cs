@@ -2,9 +2,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ReapOps.Application.Approvals;
+using ReapOps.Application.Capacity;
 using ReapOps.Application.Diagnosis;
 using ReapOps.Application.Ports;
 using ReapOps.Infrastructure.Agent;
+using ReapOps.Infrastructure.Capacity;
 using ReapOps.Infrastructure.Notifications;
 using ReapOps.Infrastructure.Persistence;
 using ReapOps.Infrastructure.Signals;
@@ -32,6 +34,16 @@ public static class DependencyInjection
         services.AddSingleton<SettingsRepository>();
         services.AddSingleton<IExecutionGate>(sp => sp.GetRequiredService<SettingsRepository>());
         services.AddSingleton<IAuditReader>(sp => sp.GetRequiredService<SettingsRepository>());
+        return services;
+    }
+
+    public static IServiceCollection AddReapOpsCapacity(this IServiceCollection services)
+    {
+        services.AddSingleton<KubernetesCapacityClient>();
+        services.AddSingleton<ICapacityReader>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
+        services.AddSingleton<ICapacityWriter>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
+        services.AddSingleton<IAuditWriter, AuditWriter>();
+        services.AddSingleton<ReconcileOverrides>();
         return services;
     }
 
