@@ -31,6 +31,23 @@ approvals:
 watchNamespaces:
   - reapseek
 
+controller:
+  enabled: true
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 200m, memory: 96Mi }
+
+capacity:
+  maxTtl: "24:00:00"
+  intervalSeconds: 15
+  sweepSchedule: "*/5 * * * *"
+  hardCaps:
+    reapseek/api: 16
+
+kyverno:
+  enabled: true
+  globalCeiling: 16
+
 monitoring:
   IntervalSeconds: 30
   Services:

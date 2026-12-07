@@ -8,14 +8,19 @@ using ReapOps.Domain.Incidents;
 
 namespace ReapOps.Infrastructure.Signals;
 
-public sealed class KubernetesReader : IClusterReader, IRolloutReader, IDisposable
+public sealed class KubernetesConnection : IDisposable
 {
     const string ServiceAccount = "/var/run/secrets/kubernetes.io/serviceaccount";
     readonly HttpClient? _http;
-    readonly string _tokenPath;
+    readonly string? _tokenPath;
 
-    public KubernetesReader(IConfiguration cfg)
+    public KubernetesConnection(IConfiguration cfg)
     {
+        if (cfg["Kubernetes:ApiUrl"] is { Length: > 0 } apiUrl)
+        {
+            _http = new HttpClient { BaseAddress = new Uri(apiUrl.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(10) };
+            return;
+        }
         _tokenPath = cfg["Kubernetes:TokenPath"] ?? Path.Combine(ServiceAccount, "token");
         var caPath = cfg["Kubernetes:CaPath"] ?? Path.Combine(ServiceAccount, "ca.crt");
         var host = cfg["Kubernetes:Url"] ?? (Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST") is { Length: > 0 } h
@@ -39,29 +44,58 @@ public sealed class KubernetesReader : IClusterReader, IRolloutReader, IDisposab
         _http = new HttpClient(handler) { BaseAddress = new Uri(host.TrimEnd('/') + "/"), Timeout = TimeSpan.FromSeconds(10) };
     }
 
+    public bool IsAvailable => _http is not null;
+
+    public async Task<string?> SendAsync(HttpMethod method, string path, string? mergePatch, CancellationToken ct, bool notFoundIsNull = false)
+    {
+        if (_http is null) throw new InvalidOperationException("No Kubernetes API: not running in a cluster and Kubernetes:ApiUrl is not set");
+        using var req = new HttpRequestMessage(method, path);
+        if (_tokenPath is not null)
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", (await File.ReadAllTextAsync(_tokenPath, ct)).Trim());
+        if (mergePatch is not null)
+        {
+            req.Content = new StringContent(mergePatch, System.Text.Encoding.UTF8);
+            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/merge-patch+json");
+        }
+        using var res = await _http.SendAsync(req, ct);
+        var body = await res.Content.ReadAsStringAsync(ct);
+        if (notFoundIsNull && res.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!res.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Kubernetes API returned {(int)res.StatusCode} for {method} {path}: {Message(body)}");
+        return body;
+    }
+
+    static string Message(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
+        }
+        catch (JsonException)
+        {
+            return body.Length > 200 ? body[..200] : body;
+        }
+    }
+
+    public void Dispose() => _http?.Dispose();
+}
+
+public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, IDisposable
+{
+    readonly KubernetesConnection _k8s = new(cfg);
+
     public async Task<WorkloadSnapshot> SnapshotAsync(string @namespace, CancellationToken ct)
     {
-        if (_http is null) throw new InvalidOperationException("Not running in a cluster: no service account token");
         var hpas = await GetAsync($"apis/autoscaling/v2/namespaces/{@namespace}/horizontalpodautoscalers", ct);
         var pods = await GetAsync($"api/v1/namespaces/{@namespace}/pods", ct);
         return new WorkloadSnapshot(ParseAutoscalers(hpas), ParsePods(pods));
     }
 
-    public async Task<IReadOnlyList<Rollout>> RolloutsAsync(string @namespace, CancellationToken ct)
-    {
-        if (_http is null) throw new InvalidOperationException("Not running in a cluster: no service account token");
-        return ParseReplicaSets(await GetAsync($"apis/apps/v1/namespaces/{@namespace}/replicasets", ct));
-    }
+    public async Task<IReadOnlyList<Rollout>> RolloutsAsync(string @namespace, CancellationToken ct) =>
+        ParseReplicaSets(await GetAsync($"apis/apps/v1/namespaces/{@namespace}/replicasets", ct));
 
-    async Task<string> GetAsync(string path, CancellationToken ct)
-    {
-        using var req = new HttpRequestMessage(HttpMethod.Get, path);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", (await File.ReadAllTextAsync(_tokenPath, ct)).Trim());
-        using var res = await _http!.SendAsync(req, ct);
-        var body = await res.Content.ReadAsStringAsync(ct);
-        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Kubernetes API returned {(int)res.StatusCode} for {path}");
-        return body;
-    }
+    async Task<string> GetAsync(string path, CancellationToken ct) => (await _k8s.SendAsync(HttpMethod.Get, path, null, ct))!;
 
     public static IReadOnlyList<AutoscalerState> ParseAutoscalers(string json)
     {
@@ -143,5 +177,5 @@ public sealed class KubernetesReader : IClusterReader, IRolloutReader, IDisposab
 
     static int Int(JsonElement e, string property) => e.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
 
-    public void Dispose() => _http?.Dispose();
+    public void Dispose() => _k8s.Dispose();
 }

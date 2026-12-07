@@ -210,3 +210,16 @@ public sealed class SettingsRepository(NpgsqlDataSource db) : IExecutionGate, IE
             AuditLog.ParseDetails(r.Details))).ToList();
     }
 }
+
+public sealed class AuditWriter(NpgsqlDataSource db) : ReapOps.Application.Capacity.IAuditWriter
+{
+    public async Task AppendAsync(string actor, string action, string targetType, string targetId, string? proposalHash, string? reason,
+        IReadOnlyDictionary<string, string> details, DateTime at, CancellationToken ct)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await AuditLog.AppendAsync(conn, tx, new AuditRecord(at, actor, action, targetType, targetId, proposalHash, reason,
+            AuditLog.Details(new Dictionary<string, string>(details, StringComparer.Ordinal))));
+        await tx.CommitAsync(ct);
+    }
+}

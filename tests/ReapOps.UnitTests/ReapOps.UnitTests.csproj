@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\ReapOps.Infrastructure\ReapOps.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\ReapOps.Api\ReapOps.Api.csproj" />
     <ProjectReference Include="..\..\src\ReapOps.Worker\ReapOps.Worker.csproj" />
+    <ProjectReference Include="..\..\src\ReapOps.Controller\ReapOps.Controller.csproj" />
   </ItemGroup>
 
   <ItemGroup>
