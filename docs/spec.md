@@ -110,6 +110,19 @@ detected -> diagnosing -> proposed -> approved -> executing -> verifying -> reso
 - An incident that resolves by itself (SLO recovers) before approval moves to `resolved` and its proposal expires.
 - `escalated`: the agent could not reach a confident diagnosis; the operator gets the evidence without a proposal.
 
+As implemented, the incident keeps its own short lifecycle (`open -> acknowledged -> resolved`) and proposals have a separate state
+machine; the incident state machine is not extended:
+
+```
+pending -> approved
+   |   \-> rejected   (an operator, with a reason)
+   \----> expired    (the approval window ended, or the incident resolved)
+```
+
+- Proposals are created only by an operator in the console, from a diagnosis option or any catalog action except `observe`.
+- Every transition is written to `audit_log` with the person, time, reason and proposal hash, in the same transaction as the change.
+- Execution states (`executing`, `verifying`, `failed`, `rolled_back`) belong to the execution record of milestone 4b.
+
 ## 7. Agent
 
 - Model: any provider behind the provider-neutral `IDiagnosisModel` port ([ADR 0009](adr/0009-provider-neutral-model-port.md)),
