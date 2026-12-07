@@ -88,6 +88,7 @@ public sealed class EvaluateDiagnoses(IDiagnosisModel model, IClock clock, Agent
         ListMetricsTool.Definition,
         WorkloadStatusTool.Definition,
         RecentDeploysTool.Definition,
+        NodeStatusTool.Definition,
         IncidentHistoryTool.Definition,
     ];
 

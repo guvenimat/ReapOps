@@ -238,6 +238,48 @@ public class ApprovalUseCaseTests
         new(_incidents, new Diagnoses(), _proposals, _proposals, _notifier, _clock, options ?? new ApprovalOptions { ConsoleUrl = "http://ops.example.test" },
             new ReapOps.Application.Capacity.CapacityOptions { Namespaces = ["shop"], HardCaps = new() { ["shop/api"] = 16, ["shop/worker"] = 4 } });
 
+    sealed class OneHpa : ReapOps.Application.Capacity.ICapacityReader
+    {
+        public Task<IReadOnlyList<ReapOps.Domain.Capacity.CapacityOverride>> OverridesAsync(string @namespace, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ReapOps.Domain.Capacity.CapacityOverride>>([]);
+        public Task<ReapOps.Domain.Capacity.HpaState?> HpaAsync(string @namespace, string name, CancellationToken ct) =>
+            Task.FromResult<ReapOps.Domain.Capacity.HpaState?>(new(@namespace, name, 4, null, null, "api"));
+        public Task<ReapOps.Domain.Capacity.CapacityOverride?> OverrideAsync(string @namespace, string name, CancellationToken ct) =>
+            Task.FromResult<ReapOps.Domain.Capacity.CapacityOverride?>(null);
+    }
+
+    sealed class FullNode : ReapOps.Application.Nodes.INodeReader
+    {
+        public Task<IReadOnlyList<ReapOps.Domain.Nodes.NodeState>> NodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ReapOps.Domain.Nodes.NodeState>>(
+            [new("n1", new Dictionary<string, string> { ["Ready"] = "True" }, new(4000, 4L << 30), new(4000, 4L << 30), "v1", "os", "k", [], false)]);
+        public Task<IReadOnlyList<ReapOps.Domain.Nodes.PodPlacement>> PlacementsAsync(string @namespace, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ReapOps.Domain.Nodes.PodPlacement>>([new(@namespace, "api-1", "api", "n1", "Running", new(500, 1L << 30), null)]);
+    }
+
+    sealed class NoMetrics : IMetricsReader
+    {
+        public Task<double?> ScalarAsync(string query, DateTime? at, CancellationToken ct) => Task.FromResult<double?>(null);
+        public Task<IReadOnlyList<string>> MetricNamesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
+        public Task<IReadOnlyList<Sample>> VectorAsync(string query, CancellationToken ct) => Task.FromResult<IReadOnlyList<Sample>>([]);
+        public Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<MetricSeries>>([]);
+    }
+
+    [Fact]
+    public async Task A_capacity_raise_without_room_on_the_nodes_is_created_with_a_warning()
+    {
+        var monitoring = new ReapOps.Application.Detection.MonitoringOptions { Services = [new() { Name = "shop-api", Namespace = "shop" }] };
+        var creator = new CreateProposal(_incidents, new Diagnoses(), _proposals, _proposals, _notifier, _clock, new ApprovalOptions(),
+            new ReapOps.Application.Capacity.CapacityOptions { Namespaces = ["shop"], HardCaps = new() { ["shop/api"] = 16 } }, new OneHpa(),
+            new ReapOps.Application.Capacity.NodeRoomCheck(new ReapOps.Application.Nodes.NodeQueries(new FullNode(), new NoMetrics(), monitoring)));
+        var created = await creator.RunAsync(_incident.Id, new ProposalRequest(null, "raise_max_replicas",
+            new Dictionary<string, string> { ["workload"] = "api", ["max_replicas"] = "8", ["hours"] = "2" }), "Ayse", CancellationToken.None);
+        Assert.NotNull(created);
+        Assert.StartsWith("not enough room on the nodes", created.Warning);
+        Assert.Contains("4 extra replicas", created.Warning);
+        Assert.Single(_proposals.All);
+    }
+
     [Theory]
     [InlineData("api", "12", "2", null)]
     [InlineData("shop/api", "16", "24", null)]

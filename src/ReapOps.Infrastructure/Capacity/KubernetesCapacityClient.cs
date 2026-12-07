@@ -65,6 +65,19 @@ public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityRead
     public Task RestoreAsync(HpaState hpa, int originalMaxReplicas, CancellationToken ct) =>
         _k8s.SendAsync(HttpMethod.Patch, HpaPath(hpa.Namespace, hpa.Name), HpaPatch(originalMaxReplicas, null, null), ct);
 
+    public Task ClearAnnotationsAsync(HpaState hpa, CancellationToken ct) =>
+        _k8s.SendAsync(HttpMethod.Patch, HpaPath(hpa.Namespace, hpa.Name), AnnotationsCleared(), ct, notFoundIsNull: true);
+
+    public static string AnnotationsCleared() => Json(w =>
+    {
+        w.WriteStartObject("metadata");
+        w.WriteStartObject("annotations");
+        w.WriteNull(HpaState.OriginalAnnotation);
+        w.WriteNull(HpaState.OverrideRefAnnotation);
+        w.WriteEndObject();
+        w.WriteEndObject();
+    });
+
     public Task SetStatusAsync(CapacityOverride o, OverrideStatus status, CancellationToken ct) =>
         _k8s.SendAsync(HttpMethod.Patch, $"{OverridesPath(o.Namespace)}/{o.Name}/status", StatusPatch(status), ct, notFoundIsNull: true);
 
@@ -158,7 +171,8 @@ public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityRead
         var annotations = meta.TryGetProperty("annotations", out var a) ? a : default;
         var original = Str(annotations, HpaState.OriginalAnnotation) is { } o && int.TryParse(o, CultureInfo.InvariantCulture, out var n) ? n : (int?)null;
         return new HpaState(meta.GetProperty("namespace").GetString()!, meta.GetProperty("name").GetString()!,
-            Int(doc.RootElement.GetProperty("spec"), "maxReplicas") ?? 0, original, Str(annotations, HpaState.OverrideRefAnnotation));
+            Int(doc.RootElement.GetProperty("spec"), "maxReplicas") ?? 0, original, Str(annotations, HpaState.OverrideRefAnnotation),
+            Prop(doc.RootElement.GetProperty("spec"), "scaleTargetRef") is { } target ? Str(target, "name") : null);
     }
 
     static JsonElement? Prop(JsonElement e, string name) =>

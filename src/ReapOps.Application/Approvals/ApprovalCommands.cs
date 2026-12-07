@@ -9,10 +9,11 @@ namespace ReapOps.Application.Approvals;
 
 public sealed record ProposalRequest(Guid? DiagnosisId, string ActionId, IReadOnlyDictionary<string, string> Parameters);
 
-public sealed record CreatedProposal(Proposal Proposal, string? NotifyError);
+public sealed record CreatedProposal(Proposal Proposal, string? NotifyError, string? Warning = null);
 
 public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader diagnoses, IProposalReader proposals, IProposalStore store,
-    INotifier notifier, IClock clock, ApprovalOptions options, Capacity.CapacityOptions capacity)
+    INotifier notifier, IClock clock, ApprovalOptions options, Capacity.CapacityOptions capacity, Capacity.ICapacityReader? autoscalers = null,
+    Capacity.NodeRoomCheck? room = null)
 {
     public async Task<CreatedProposal?> RunAsync(Guid incidentId, ProposalRequest request, string by, CancellationToken ct)
     {
@@ -23,20 +24,39 @@ public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader d
         var now = clock.UtcNow;
         var proposal = Proposal.Create(Guid.CreateVersion7(now), incidentId, request.DiagnosisId, request.ActionId, request.Parameters, by,
             options.Policy(), now);
-        if (proposal.ActionId == Domain.Agent.ActionCatalog.RaiseMaxReplicas
-            && capacity.Limits().ResolveRaise(proposal.Parameters, capacity.Namespaces).Error is { } invalid)
-            throw new DomainException("proposal.parameters", invalid);
+        string? warning = null;
+        if (proposal.ActionId == Domain.Agent.ActionCatalog.RaiseMaxReplicas)
+        {
+            var (target, invalid) = capacity.Limits().ResolveRaise(proposal.Parameters, capacity.Namespaces);
+            if (invalid is not null) throw new DomainException("proposal.parameters", invalid);
+            warning = await RoomWarningAsync(target!, ct);
+        }
         if ((await proposals.ForIncidentAsync(incidentId, ct)).Any(p => p.Status == ProposalStatus.Pending && p.Hash == proposal.Hash))
             throw new DomainException("proposal.duplicate", "The same proposal is already waiting for a decision");
         await store.SaveAsync(proposal, ct);
         try
         {
             await notifier.NotifyAsync(Compose(incident, proposal, options.ConsoleUrl), ct);
-            return new CreatedProposal(proposal, null);
+            return new CreatedProposal(proposal, null, warning);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new CreatedProposal(proposal, ex.Message);
+            return new CreatedProposal(proposal, ex.Message, warning);
+        }
+    }
+
+    async Task<string?> RoomWarningAsync(Domain.Capacity.RaiseTarget target, CancellationToken ct)
+    {
+        if (!capacity.RequireNodeRoom || room is null || autoscalers is null) return null;
+        try
+        {
+            if (await autoscalers.HpaAsync(target.Namespace, target.Hpa, ct) is not { } hpa) return $"the autoscaler {target.HpaKey} was not found";
+            var check = await room.CheckAsync(target, hpa, ct);
+            return check.Fits ? null : $"not enough room on the nodes; the executor will refuse this raise unless room appears: {check.Detail}";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+        {
+            return $"could not check the room on the nodes: {ex.Message}";
         }
     }
 

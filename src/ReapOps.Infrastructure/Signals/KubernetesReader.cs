@@ -3,7 +3,9 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using ReapOps.Application.Nodes;
 using ReapOps.Application.Ports;
+using ReapOps.Domain.Nodes;
 using ReapOps.Domain.Incidents;
 
 namespace ReapOps.Infrastructure.Signals;
@@ -83,7 +85,7 @@ public sealed class KubernetesConnection : IDisposable
     public void Dispose() => _http?.Dispose();
 }
 
-public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, IDisposable
+public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, IDisposable
 {
     readonly KubernetesConnection _k8s = new(cfg);
 
@@ -98,6 +100,78 @@ public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRoll
         ParseReplicaSets(await GetAsync($"apis/apps/v1/namespaces/{@namespace}/replicasets", ct));
 
     async Task<string> GetAsync(string path, CancellationToken ct) => (await _k8s.SendAsync(HttpMethod.Get, path, null, ct))!;
+
+    public async Task<IReadOnlyList<NodeState>> NodesAsync(CancellationToken ct) => ParseNodes(await GetAsync("api/v1/nodes", ct));
+
+    public async Task<IReadOnlyList<PodPlacement>> PlacementsAsync(string @namespace, CancellationToken ct) =>
+        ParsePlacements(await GetAsync($"api/v1/namespaces/{@namespace}/pods", ct));
+
+    public static IReadOnlyList<NodeState> ParseNodes(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var list = new List<NodeState>();
+        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
+        {
+            var name = item.GetProperty("metadata").GetProperty("name").GetString()!;
+            var spec = item.TryGetProperty("spec", out var sp) ? sp : default;
+            var status = item.GetProperty("status");
+            var conditions = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (status.TryGetProperty("conditions", out var cs))
+                foreach (var c in cs.EnumerateArray())
+                    conditions[c.GetProperty("type").GetString()!] = c.TryGetProperty("status", out var st) ? st.GetString() ?? "Unknown" : "Unknown";
+            var taints = spec.ValueKind == JsonValueKind.Object && spec.TryGetProperty("taints", out var ts)
+                ? ts.EnumerateArray().Select(t => $"{Text(t, "key")}{(Text(t, "value") is { Length: > 0 } v ? "=" + v : "")}:{Text(t, "effect")}").ToList()
+                : [];
+            var info = status.TryGetProperty("nodeInfo", out var ni) ? ni : default;
+            list.Add(new NodeState(name, conditions, Res(status, "capacity"), Res(status, "allocatable"), Text(info, "kubeletVersion") ?? "",
+                Text(info, "osImage") ?? "", Text(info, "kernelVersion") ?? "", taints,
+                spec.ValueKind == JsonValueKind.Object && spec.TryGetProperty("unschedulable", out var u) && u.ValueKind == JsonValueKind.True));
+        }
+        return list;
+    }
+
+    public static IReadOnlyList<PodPlacement> ParsePlacements(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var list = new List<PodPlacement>();
+        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
+        {
+            var meta = item.GetProperty("metadata");
+            var name = meta.GetProperty("name").GetString()!;
+            var ns = meta.TryGetProperty("namespace", out var n) ? n.GetString()! : "";
+            var spec = item.GetProperty("spec");
+            var status = item.TryGetProperty("status", out var st) ? st : default;
+            var requests = Resources.Zero;
+            if (spec.TryGetProperty("containers", out var containers))
+                foreach (var c in containers.EnumerateArray())
+                    if (c.TryGetProperty("resources", out var r) && r.TryGetProperty("requests", out var rq))
+                        requests += new Resources(Quantity.CpuMillis(Text(rq, "cpu")), Quantity.Bytes(Text(rq, "memory")));
+            var reason = Text(status, "reason");
+            if (reason is null && status.ValueKind == JsonValueKind.Object && status.TryGetProperty("conditions", out var conds))
+                reason = conds.EnumerateArray().Where(c => Text(c, "type") == "PodScheduled" && Text(c, "status") == "False")
+                    .Select(c => Text(c, "reason")).FirstOrDefault();
+            list.Add(new PodPlacement(ns, name, Owner(meta, name), Text(spec, "nodeName"), Text(status, "phase") ?? "Unknown", requests, reason));
+        }
+        return list;
+    }
+
+    static string Owner(JsonElement meta, string pod)
+    {
+        if (meta.TryGetProperty("ownerReferences", out var owners))
+            foreach (var o in owners.EnumerateArray())
+            {
+                var owner = Text(o, "name") ?? "";
+                if (Text(o, "kind") == "ReplicaSet" && owner.LastIndexOf('-') is var dash and > 0) return owner[..dash];
+                if (owner.Length > 0) return owner;
+            }
+        return meta.TryGetProperty("labels", out var labels) && Text(labels, "app.kubernetes.io/name") is { } app ? app : pod;
+    }
+
+    static Resources Res(JsonElement status, string name) => status.TryGetProperty(name, out var r)
+        ? new Resources(Quantity.CpuMillis(Text(r, "cpu")), Quantity.Bytes(Text(r, "memory"))) : Resources.Zero;
+
+    static string? Text(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     public static IReadOnlyList<AutoscalerState> ParseAutoscalers(string json)
     {

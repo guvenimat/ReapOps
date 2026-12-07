@@ -3,6 +3,8 @@ using ReapOps.Application.Ports;
 using ReapOps.Domain.Anomalies;
 using ReapOps.Domain.Common;
 using ReapOps.Domain.Incidents;
+using ReapOps.Domain.Nodes;
+using ReapOps.Application.Nodes;
 using ReapOps.Domain.Slos;
 
 namespace ReapOps.Application.Detection;
@@ -10,9 +12,10 @@ namespace ReapOps.Application.Detection;
 public sealed record DetectionResult(int Conditions, int Opened, int Resolved, int Notified, IReadOnlyList<string> Unavailable);
 
 public sealed class DetectIncidents(IMetricsReader metrics, IClusterReader cluster, IIncidentReader reader, IIncidentStore store, INotifier notifier,
-    IClock clock, MonitoringOptions options)
+    IClock clock, MonitoringOptions options, INodeReader? nodes = null)
 {
     public const string SignalUnavailable = "signal_unavailable";
+    readonly ThresholdTracker _thresholds = new();
 
     public async Task<DetectionResult> RunAsync(CancellationToken ct)
     {
@@ -20,6 +23,7 @@ public sealed class DetectIncidents(IMetricsReader metrics, IClusterReader clust
         var conditions = new List<Condition>();
         var evaluated = new HashSet<(string Service, string Kind)>();
         var unavailable = new List<string>();
+        var active = (await reader.ActiveAsync(ct)).ToDictionary(i => i.Fingerprint);
 
         foreach (var service in options.Services)
         {
@@ -56,6 +60,8 @@ public sealed class DetectIncidents(IMetricsReader metrics, IClusterReader clust
                 if (condition is not null) conditions.Add(condition);
             }
 
+            if (!await EvaluateThresholdsAsync(service.Name, service.Thresholds, active, conditions, evaluated, unavailable, now, ct)) failed = true;
+
             if (service.Namespace is { Length: > 0 } ns)
             {
                 try
@@ -75,7 +81,27 @@ public sealed class DetectIncidents(IMetricsReader metrics, IClusterReader clust
             if (!failed) evaluated.Add((service.Name, SignalUnavailable));
         }
 
-        var active = (await reader.ActiveAsync(ct)).ToDictionary(i => i.Fingerprint);
+        if (options.Cluster.Thresholds.Count > 0 || (options.Cluster.NodeConditions && nodes is not null))
+        {
+            var clusterFailed = !await EvaluateThresholdsAsync(NodeRules.Service, options.Cluster.Thresholds, active, conditions, evaluated, unavailable, now, ct);
+            if (options.Cluster.NodeConditions && nodes is not null)
+            {
+                try
+                {
+                    conditions.AddRange(NodeRules.Evaluate(await nodes.NodesAsync(ct)));
+                    foreach (var w in NodeRules.Watched) evaluated.Add((NodeRules.Service, w.Kind));
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+                {
+                    clusterFailed = true;
+                    unavailable.Add("cluster nodes");
+                    conditions.Add(new Condition(new Fingerprint(NodeRules.Service, SignalUnavailable, "nodes"), Severity.Warning,
+                        "Cannot read the nodes of the cluster", [new Evidence("Error", ex.Message)]));
+                }
+            }
+            if (!clusterFailed) evaluated.Add((NodeRules.Service, SignalUnavailable));
+        }
+
         var touched = new List<Incident>();
         var opened = 0;
         foreach (var condition in conditions.GroupBy(c => c.Fingerprint).Select(g => g.MaxBy(c => c.Severity)!))
@@ -120,6 +146,32 @@ public sealed class DetectIncidents(IMetricsReader metrics, IClusterReader clust
             }
         }
         return new DetectionResult(conditions.Count, opened, resolved, notified, unavailable);
+    }
+
+    async Task<bool> EvaluateThresholdsAsync(string service, IReadOnlyList<ThresholdDefinition> definitions, Dictionary<Fingerprint, Incident> active,
+        List<Condition> conditions, HashSet<(string Service, string Kind)> evaluated, List<string> unavailable, DateTime now, CancellationToken ct)
+    {
+        var ok = true;
+        foreach (var definition in definitions)
+        {
+            var rule = definition.Rule();
+            IReadOnlyList<Sample> samples;
+            try
+            {
+                samples = await metrics.VectorAsync(rule.Query, ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+            {
+                ok = false;
+                unavailable.Add($"{service} metrics");
+                conditions.Add(new Condition(new Fingerprint(service, SignalUnavailable, "metrics"), Severity.Warning,
+                    $"Cannot read metrics for {service}", [new Evidence("Error", ex.Message), new Evidence("Rule", rule.Name, rule.Query)]));
+                continue;
+            }
+            evaluated.Add((service, $"threshold:{rule.Name}"));
+            conditions.AddRange(_thresholds.Evaluate(service, rule, samples, now, active.ContainsKey));
+        }
+        return ok;
     }
 
     async Task<(Condition? Condition, string? Failure)> EvaluateSloAsync(string service, SloDefinition definition, CancellationToken ct)

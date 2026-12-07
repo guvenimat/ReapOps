@@ -41,6 +41,7 @@ capacity:
   maxTtl: "24:00:00"
   intervalSeconds: 15
   sweepSchedule: "*/5 * * * *"
+  requireNodeRoom: true
   hardCaps:
     reapseek/api: 16
 
@@ -56,6 +57,7 @@ monitoring:
   Services:
     - Name: reapseek-api
       Namespace: reapseek
+      Workload: api
       Slos:
         - Name: availability
           Objective: 0.995
@@ -74,6 +76,46 @@ monitoring:
         - Name: paid-orders-per-minute
           Direction: down
           Query: (sum(rate(reapseek_orders_paid_total[30m])) or vector(0)) * 60
+  Cluster:
+    NodeConditions: true
+    Thresholds:
+      - Name: node-disk-available
+        Query: 100 * min by (instance) (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"})
+        Direction: below
+        Warn: 15
+        Critical: 8
+        LabelKey: instance
+        Unit: "%"
+      - Name: node-disk-full-soon
+        Query: min by (instance) (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"} / clamp_min(-deriv(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}[6h]), 1e-6)) / 3600
+        Direction: below
+        Warn: 24
+        Critical: 4
+        For: 15m
+        LabelKey: instance
+        Unit: h
+      - Name: node-memory-available
+        Query: 100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes
+        Direction: below
+        Warn: 10
+        Critical: 5
+        For: 5m
+        LabelKey: instance
+        Unit: "%"
+      - Name: node-cpu-busy
+        Query: 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))
+        Direction: above
+        Warn: 90
+        For: 15m
+        LabelKey: instance
+        Unit: "%"
+      - Name: pod-memory-near-limit
+        Query: 100 * max by (namespace, pod) (container_memory_working_set_bytes{container!=""}) / max by (namespace, pod) (container_spec_memory_limit_bytes{container!=""} > 0)
+        Direction: above
+        Warn: 90
+        For: 5m
+        LabelKey: namespace,pod
+        Unit: "%"
 
 api:
   replicas: 1

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using ReapOps.Application.Approvals;
 using ReapOps.Application.Capacity;
 using ReapOps.Application.Diagnosis;
+using ReapOps.Application.Nodes;
 using ReapOps.Application.Ports;
 using ReapOps.Infrastructure.Agent;
 using ReapOps.Infrastructure.Capacity;
@@ -49,10 +50,16 @@ public static class DependencyInjection
         return services;
     }
 
+    public static IServiceCollection AddReapOpsCapacityReads(this IServiceCollection services)
+    {
+        services.TryAddSingleton<KubernetesCapacityClient>();
+        services.TryAddSingleton<ICapacityReader>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
+        return services;
+    }
+
     public static IServiceCollection AddReapOpsExecutor(this IServiceCollection services)
     {
-        services.AddSingleton<KubernetesCapacityClient>();
-        services.AddSingleton<ICapacityReader>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
+        services.AddReapOpsCapacityReads();
         services.AddSingleton<ICapacityOverrideCreator>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
         services.AddSingleton<IExecutionStore>(sp => sp.GetRequiredService<ExecutionRepository>());
         services.AddSingleton<ExecuteApprovedProposals>();
@@ -79,6 +86,10 @@ public static class DependencyInjection
         services.AddSingleton<KubernetesReader>();
         services.AddSingleton<IClusterReader>(sp => sp.GetRequiredService<KubernetesReader>());
         services.AddSingleton<IRolloutReader>(sp => sp.GetRequiredService<KubernetesReader>());
+        services.AddSingleton<INodeReader>(sp => sp.GetRequiredService<KubernetesReader>());
+        services.AddSingleton<NodeQueries>();
+        services.AddSingleton<NodeRoomCheck>();
+        services.AddSingleton<MetricRanges>();
         services.AddSingleton<INotifier, EmailNotifier>();
         return services;
     }
@@ -92,6 +103,7 @@ public static class DependencyInjection
         services.AddSingleton<IAgentTool, ListMetricsTool>();
         services.AddSingleton<IAgentTool, WorkloadStatusTool>();
         services.AddSingleton<IAgentTool, RecentDeploysTool>();
+        services.AddSingleton<IAgentTool, NodeStatusTool>();
         services.AddSingleton<IAgentTool, IncidentHistoryTool>();
         services.AddSingleton<DiagnoseIncident>();
         services.AddSingleton<EvaluateDiagnoses>();

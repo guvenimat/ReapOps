@@ -5,7 +5,7 @@ metadata:
   labels: {{- include "reapops.labels" "controller" | nindent 4 }}
 data:
   capacity.json: |
-    {{- dict "Capacity" (dict "Namespaces" .Values.watchNamespaces "HardCaps" .Values.capacity.hardCaps "MaxTtl" .Values.capacity.maxTtl "IntervalSeconds" .Values.capacity.intervalSeconds) | toPrettyJson | nindent 4 }}
+    {{- dict "Capacity" (dict "Namespaces" .Values.watchNamespaces "HardCaps" .Values.capacity.hardCaps "MaxTtl" .Values.capacity.maxTtl "IntervalSeconds" .Values.capacity.intervalSeconds "RequireNodeRoom" .Values.capacity.requireNodeRoom) | toPrettyJson | nindent 4 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

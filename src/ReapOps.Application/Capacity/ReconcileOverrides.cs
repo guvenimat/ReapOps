@@ -16,6 +16,7 @@ public interface ICapacityWriter
 {
     Task ApplyAsync(HpaState hpa, int maxReplicas, string overrideRef, CancellationToken ct);
     Task RestoreAsync(HpaState hpa, int originalMaxReplicas, CancellationToken ct);
+    Task ClearAnnotationsAsync(HpaState hpa, CancellationToken ct);
     Task SetStatusAsync(CapacityOverride o, OverrideStatus status, CancellationToken ct);
     Task SetFinalizerAsync(CapacityOverride o, bool present, CancellationToken ct);
 }
@@ -32,11 +33,12 @@ public sealed class CapacityOptions
     public TimeSpan MaxTtl { get; set; } = TimeSpan.FromHours(24);
     public int IntervalSeconds { get; set; } = 15;
     public List<string> Namespaces { get; set; } = [];
+    public bool RequireNodeRoom { get; set; } = true;
 
     public CapacityLimits Limits() => new(HardCaps.ToDictionary(c => c.Key, c => c.Value, StringComparer.Ordinal), MaxTtl > TimeSpan.Zero ? MaxTtl : TimeSpan.FromHours(24));
 }
 
-public sealed record ReconcileResult(int Overrides, int Applied, int Restored, int Rejected, int Held, int Failed, IReadOnlyList<string> Errors);
+public sealed record ReconcileResult(int Overrides, int Applied, int Restored, int Rejected, int Held, int Failed, IReadOnlyList<string> Errors, int Cleared = 0);
 
 public sealed class ReconcileOverrides(ICapacityReader reader, ICapacityWriter writer, IExecutionGate gate, IAuditWriter audit, IClock clock,
     CapacityOptions options)
@@ -45,9 +47,9 @@ public sealed class ReconcileOverrides(ICapacityReader reader, ICapacityWriter w
 
     sealed class Counts
     {
-        public int Overrides, Applied, Restored, Rejected, Held, Failed;
+        public int Overrides, Applied, Restored, Rejected, Held, Failed, Cleared;
         public List<string> Errors { get; } = [];
-        public ReconcileResult Result() => new(Overrides, Applied, Restored, Rejected, Held, Failed, Errors);
+        public ReconcileResult Result() => new(Overrides, Applied, Restored, Rejected, Held, Failed, Errors, Cleared);
     }
 
     public async Task<ReconcileResult> RunAsync(CancellationToken ct) => await RunAsync(sweepOnly: false, ct);
@@ -89,11 +91,42 @@ public sealed class ReconcileOverrides(ICapacityReader reader, ICapacityWriter w
                     counts.Errors.Add($"{o.Ref}: {ex.Message}");
                 }
             }
+            await ClearStaleAnnotationsAsync(ns, overrides, sweepOnly ? "sweeper" : "controller", counts, ct);
         }
         if (sweepOnly && counts.Errors.Count > 0)
             await audit.AppendAsync(Actor, "capacity.sweep_failed", "capacity_override", "*", null, string.Join("; ", counts.Errors),
                 new Dictionary<string, string> { ["via"] = "sweeper" }, clock.UtcNow, ct);
         return counts.Result();
+    }
+
+    async Task ClearStaleAnnotationsAsync(string ns, IReadOnlyList<CapacityOverride> listed, string via, Counts counts, CancellationToken ct)
+    {
+        foreach (var key in options.HardCaps.Keys.Where(k => k.StartsWith(ns + "/", StringComparison.Ordinal)))
+        {
+            try
+            {
+                var hpa = await reader.HpaAsync(ns, key[(ns.Length + 1)..], ct);
+                if (hpa?.OverrideAnnotation is not { } owner || listed.Any(o => o.Ref == owner && !CapacityRules.IsStaleOwner(o))) continue;
+                var parts = owner.Split('/', 2);
+                var current = parts.Length == 2 ? await reader.OverrideAsync(parts[0], parts[1], ct) : null;
+                if (current is not null && !CapacityRules.IsStaleOwner(current)) continue;
+                await writer.ClearAnnotationsAsync(hpa, ct);
+                counts.Cleared++;
+                await audit.AppendAsync(Actor, "capacity.annotations_cleared", "horizontal_pod_autoscaler", hpa.Namespace + "/" + hpa.Name, current?.Spec.ProposalHash,
+                    current is null ? $"{owner} no longer exists" : $"{owner} is {current.Phase.ToString().ToLowerInvariant()} and being deleted",
+                    new Dictionary<string, string>
+                    {
+                        ["stale_override"] = owner,
+                        ["max_replicas"] = hpa.MaxReplicas.ToString(CultureInfo.InvariantCulture),
+                        ["original_max_replicas"] = hpa.OriginalMaxAnnotation?.ToString(CultureInfo.InvariantCulture) ?? "",
+                        ["via"] = via,
+                    }, clock.UtcNow, ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+            {
+                counts.Errors.Add($"{key}: {ex.Message}");
+            }
+        }
     }
 
     async Task ReconcileAsync(CapacityOverride o, IReadOnlyList<CapacityOverride> all, CapacityLimits limits, bool executionEnabled, Counts counts,

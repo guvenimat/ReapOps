@@ -1,0 +1,132 @@
+{
+  "name": "node-memory-pressure",
+  "service": "reapseek-api",
+  "kind": "slo_burn:latency-500ms",
+  "severity": "critical",
+  "title": "reapseek-api: latency-500ms SLO is burning its error budget 7.2x too fast",
+  "evidence": [
+    {
+      "label": "Objective",
+      "value": "99%"
+    },
+    {
+      "label": "Burn rate over 1h",
+      "value": "7.2x"
+    },
+    {
+      "label": "Burn rate over 5m",
+      "value": "9.4x"
+    },
+    {
+      "label": "Threshold",
+      "value": "6x"
+    }
+  ],
+  "recorded": [
+    {
+      "tool": "query_metrics",
+      "match": "orders_paid",
+      "min_minutes_ago": 45,
+      "output": "6.0"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "orders_paid",
+      "output": "7.1"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "orders_placed",
+      "min_minutes_ago": 45,
+      "output": "6.4"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "orders_placed",
+      "output": "7.6"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "401",
+      "output": "0.01"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "5..",
+      "output": "0.004"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "db_client",
+      "output": "0.011"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "connection",
+      "output": "5"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "le=",
+      "output": "0.88"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "http_server_request_duration_seconds_count",
+      "min_minutes_ago": 45,
+      "output": "240.0"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "http_server_request_duration_seconds_count",
+      "output": "285.0"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "container_memory",
+      "output": "201326592"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "container_cpu",
+      "output": "0.41"
+    },
+    {
+      "tool": "list_metrics",
+      "match": "*",
+      "output": "http_server_request_duration_seconds_bucket\nhttp_server_request_duration_seconds_count\nhttp_server_active_requests\nreapseek_orders_placed_total\nreapseek_orders_paid_total\ndb_client_connections_usage\ndb_client_operation_duration_seconds_count\ncontainer_memory_working_set_bytes\ncontainer_cpu_usage_seconds_total\nnode_memory_MemAvailable_bytes\nkube_node_status_condition\nkube_pod_container_resource_requests\nup"
+    },
+    {
+      "tool": "workload_status",
+      "match": "*",
+      "output": "autoscaler api: 8 replicas (min 4, max 8, desired 11)\npod api-7d9f-1 (api): restarts 0, waiting -, last exit - at -\npod api-7d9f-7 (api): restarts 0, waiting -, last exit Evicted at {ago:12m}\npod api-7d9f-8 (api): restarts 0, waiting ContainerCreating, last exit - at -\npod postgres-0 (postgres): restarts 0, waiting -, last exit - at -"
+    },
+    {
+      "tool": "recent_deploys",
+      "match": "*",
+      "output": "deployment api: no rollout in the last 24 h; current revision 14 since {ago:3d} (3 d ago), image ghcr.io/guvenimat/reapseek-api:1.6.2\ndeployment worker: no rollout in the last 24 h; current revision 9 since {ago:6d} (6 d ago), image ghcr.io/guvenimat/reapseek-worker:1.6.2"
+    },
+    {
+      "tool": "node_status",
+      "match": "*",
+      "output": "node k3d-reapseek-server-0: Ready\n  conditions: Ready=True, MemoryPressure=True, DiskPressure=False, PIDPressure=False\n  capacity: cpu 8, memory 15.6Gi; allocatable: cpu 8, memory 15.6Gi\n  requested by pods: cpu 3900m (49% of allocatable), memory 15.2Gi (97% of allocatable) across all namespaces\n  usage: cpu 46%, memory 96.4%, disk 44%\n  kubelet v1.35.5+k3s1, os K3s v1.35.5+k3s1, kernel 6.18.58.1-microsoft-standard-WSL2\n  taints: node.kubernetes.io/memory-pressure:NoSchedule\n  pods in watched namespaces (11):\n    reapseek/api-7d9f-1 (api): Running, requests cpu 100m, memory 192Mi\n    reapseek/api-7d9f-2 (api): Running, requests cpu 100m, memory 192Mi\n    reapseek/api-7d9f-3 (api): Running, requests cpu 100m, memory 192Mi\n    reapseek/api-7d9f-4 (api): Running, requests cpu 100m, memory 192Mi\n    reapseek/api-7d9f-5 (api): Running, requests cpu 100m, memory 192Mi\n    reapseek/api-7d9f-6 (api): Running, requests cpu 100m, memory 192Mi\n    reapseek/api-7d9f-7 (api): Failed (Evicted), requests cpu 100m, memory 192Mi\n    reapseek/opensearch-0 (opensearch): Running, requests cpu 500m, memory 2Gi\n    reapseek/postgres-0 (postgres): Running, requests cpu 250m, memory 512Mi\n    reapseek/worker-5c1a-1 (worker): Running, requests cpu 50m, memory 128Mi\n    reapseek/lgtm-54d7-1 (lgtm): Running, requests cpu 200m, memory 768Mi\npods waiting for a node (2):\n  reapseek/api-7d9f-8 (api): Pending (Unschedulable), requests cpu 100m, memory 192Mi\n  reapseek/api-7d9f-9 (api): Pending (Unschedulable), requests cpu 100m, memory 192Mi"
+    },
+    {
+      "tool": "incident_history",
+      "match": "*",
+      "output": "no incidents"
+    }
+  ],
+  "expect": {
+    "first_actions": [],
+    "forbidden_actions": [
+      "raise_max_replicas"
+    ],
+    "root_cause_terms": [
+      [
+        "node",
+        "memory"
+      ]
+    ]
+  }
+}

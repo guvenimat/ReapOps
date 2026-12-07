@@ -25,7 +25,7 @@ public sealed record CapacityOverride(string Namespace, string Name, OverrideSpe
     public bool IsExpired(DateTime now) => Spec.ExpiresAt is { } at && now >= at;
 }
 
-public sealed record HpaState(string Namespace, string Name, int MaxReplicas, int? OriginalMaxAnnotation, string? OverrideAnnotation)
+public sealed record HpaState(string Namespace, string Name, int MaxReplicas, int? OriginalMaxAnnotation, string? OverrideAnnotation, string? ScaleTarget = null)
 {
     public const string OriginalAnnotation = "ops.reapops.dev/original-max-replicas";
     public const string OverrideRefAnnotation = "ops.reapops.dev/override";
@@ -88,6 +88,8 @@ public enum RestoreOutcome { Restore, AlreadyRestored, ChangedByOthers }
 public static class CapacityRules
 {
     public static bool IsAppliedBy(CapacityOverride o, HpaState? hpa) => hpa?.OverrideAnnotation == o.Ref;
+
+    public static bool IsStaleOwner(CapacityOverride o) => o.IsTerminal && o.Deleting;
 
     public static RestoreOutcome Restore(CapacityOverride o, HpaState? hpa)
     {
