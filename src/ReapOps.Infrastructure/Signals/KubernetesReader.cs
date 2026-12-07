@@ -46,23 +46,25 @@ public sealed class KubernetesConnection : IDisposable
 
     public bool IsAvailable => _http is not null;
 
-    public async Task<string?> SendAsync(HttpMethod method, string path, string? mergePatch, CancellationToken ct, bool notFoundIsNull = false)
+    public async Task<string?> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct, bool notFoundIsNull = false,
+        string contentType = "application/merge-patch+json", bool conflictIsNull = false)
     {
         if (_http is null) throw new InvalidOperationException("No Kubernetes API: not running in a cluster and Kubernetes:ApiUrl is not set");
         using var req = new HttpRequestMessage(method, path);
         if (_tokenPath is not null)
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", (await File.ReadAllTextAsync(_tokenPath, ct)).Trim());
-        if (mergePatch is not null)
+        if (body is not null)
         {
-            req.Content = new StringContent(mergePatch, System.Text.Encoding.UTF8);
-            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/merge-patch+json");
+            req.Content = new StringContent(body, System.Text.Encoding.UTF8);
+            req.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
         }
         using var res = await _http.SendAsync(req, ct);
-        var body = await res.Content.ReadAsStringAsync(ct);
+        var text = await res.Content.ReadAsStringAsync(ct);
         if (notFoundIsNull && res.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (conflictIsNull && res.StatusCode == System.Net.HttpStatusCode.Conflict) return null;
         if (!res.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Kubernetes API returned {(int)res.StatusCode} for {method} {path}: {Message(body)}");
-        return body;
+            throw new InvalidOperationException($"Kubernetes API returned {(int)res.StatusCode} for {method} {path}: {Message(text)}");
+        return text;
     }
 
     static string Message(string body)

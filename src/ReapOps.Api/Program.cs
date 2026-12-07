@@ -1,6 +1,7 @@
 using System.Text.Json;
 using ReapOps.Api;
 using ReapOps.Application.Approvals;
+using ReapOps.Application.Capacity;
 using ReapOps.Application.Incidents;
 using ReapOps.Infrastructure;
 
@@ -38,6 +39,10 @@ builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonContext.Default);
     o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
 });
+builder.Configuration.AddJsonFile("capacity.json", optional: true);
+var capacity = new CapacityOptions();
+builder.Configuration.GetSection("Capacity").Bind(capacity);
+builder.Services.AddSingleton(capacity);
 var approvals = new ApprovalOptions();
 builder.Configuration.GetSection("Approvals").Bind(approvals);
 builder.Services.AddSingleton(approvals);

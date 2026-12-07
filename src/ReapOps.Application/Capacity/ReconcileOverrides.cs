@@ -9,6 +9,7 @@ public interface ICapacityReader
 {
     Task<IReadOnlyList<CapacityOverride>> OverridesAsync(string @namespace, CancellationToken ct);
     Task<HpaState?> HpaAsync(string @namespace, string name, CancellationToken ct);
+    Task<CapacityOverride?> OverrideAsync(string @namespace, string name, CancellationToken ct);
 }
 
 public interface ICapacityWriter

@@ -1,5 +1,6 @@
 using Npgsql;
 using ReapOps.Application.Approvals;
+using ReapOps.Application.Capacity;
 using ReapOps.Application.Detection;
 using ReapOps.Application.Diagnosis;
 using ReapOps.Infrastructure.Agent;
@@ -21,14 +22,22 @@ builder.Services.AddSingleton(monitoring);
 var agent = new AgentOptions();
 builder.Configuration.GetSection("Agent").Bind(agent);
 builder.Services.AddSingleton(agent);
+builder.Configuration.AddJsonFile("capacity.json", optional: true);
+var capacity = new CapacityOptions();
+builder.Configuration.GetSection("Capacity").Bind(capacity);
+builder.Services.AddSingleton(capacity);
+var execution = new ExecutionOptions();
+builder.Configuration.GetSection("Execution").Bind(execution);
+builder.Services.AddSingleton(execution);
 var approvals = new ApprovalOptions();
 builder.Configuration.GetSection("Approvals").Bind(approvals);
 builder.Services.AddSingleton(approvals);
-builder.Services.AddReapOpsInfrastructure(builder.Configuration).AddReapOpsSignals().AddReapOpsAgent().AddReapOpsApprovals();
+builder.Services.AddReapOpsInfrastructure(builder.Configuration).AddReapOpsSignals().AddReapOpsAgent().AddReapOpsApprovals().AddReapOpsExecutor();
 builder.Services.AddSingleton<DetectIncidents>();
 builder.Services.AddHostedService<DetectionLoop>();
 builder.Services.AddHostedService<DiagnosisLoop>();
 builder.Services.AddHostedService<ProposalExpiryLoop>();
+builder.Services.AddHostedService<ExecutionLoop>();
 
 var app = builder.Build();
 if (args.Contains("migrate"))

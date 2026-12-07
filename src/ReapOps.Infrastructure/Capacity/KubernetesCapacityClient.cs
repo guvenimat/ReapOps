@@ -8,7 +8,7 @@ using ReapOps.Infrastructure.Signals;
 
 namespace ReapOps.Infrastructure.Capacity;
 
-public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityReader, ICapacityWriter, IDisposable
+public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityReader, ICapacityWriter, ICapacityOverrideCreator, IDisposable
 {
     public const string Group = "ops.reapops.dev";
     public const string Version = "v1alpha1";
@@ -21,6 +21,40 @@ public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityRead
 
     public async Task<IReadOnlyList<CapacityOverride>> OverridesAsync(string @namespace, CancellationToken ct) =>
         ParseOverrides((await _k8s.SendAsync(HttpMethod.Get, OverridesPath(@namespace), null, ct))!);
+
+    public async Task<CapacityOverride?> OverrideAsync(string @namespace, string name, CancellationToken ct)
+    {
+        if (await _k8s.SendAsync(HttpMethod.Get, $"{OverridesPath(@namespace)}/{name}", null, ct, notFoundIsNull: true) is not { } json) return null;
+        using var doc = JsonDocument.Parse(json);
+        return ParseOverride(doc.RootElement);
+    }
+
+    public async Task<bool> CreateAsync(CapacityOverride o, CancellationToken ct) =>
+        await _k8s.SendAsync(HttpMethod.Post, OverridesPath(o.Namespace), CreateBody(o), ct, contentType: "application/json", conflictIsNull: true) is not null;
+
+    public static string CreateBody(CapacityOverride o) => Json(w =>
+    {
+        w.WriteString("apiVersion", $"{Group}/{Version}");
+        w.WriteString("kind", "CapacityOverride");
+        w.WriteStartObject("metadata");
+        w.WriteString("name", o.Name);
+        w.WriteString("namespace", o.Namespace);
+        w.WriteStartObject("labels");
+        w.WriteString("app.kubernetes.io/managed-by", "reapops-executor");
+        w.WriteEndObject();
+        w.WriteEndObject();
+        w.WriteStartObject("spec");
+        w.WriteString("target", o.Spec.Target);
+        w.WriteNumber("maxReplicas", o.Spec.MaxReplicas);
+        Time(w, "expiresAt", o.Spec.ExpiresAt);
+        if (o.Spec.ProposalId is not null) w.WriteString("proposalId", o.Spec.ProposalId);
+        if (o.Spec.ProposalHash is not null) w.WriteString("proposalHash", o.Spec.ProposalHash);
+        w.WriteStartArray("approvedBy");
+        foreach (var by in o.Spec.ApprovedBy) w.WriteStringValue(by);
+        w.WriteEndArray();
+        if (o.Spec.Reason is not null) w.WriteString("reason", o.Spec.Reason);
+        w.WriteEndObject();
+    });
 
     public async Task<HpaState?> HpaAsync(string @namespace, string name, CancellationToken ct) =>
         await _k8s.SendAsync(HttpMethod.Get, HpaPath(@namespace, name), null, ct, notFoundIsNull: true) is { } json ? ParseHpa(json) : null;
@@ -98,21 +132,23 @@ public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityRead
     {
         using var doc = JsonDocument.Parse(json);
         var list = new List<CapacityOverride>();
-        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
-        {
-            var meta = item.GetProperty("metadata");
-            var spec = item.TryGetProperty("spec", out var sp) ? sp : default;
-            var finalizers = meta.TryGetProperty("finalizers", out var f) ? f.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
-            var approvedBy = Prop(spec, "approvedBy") is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
-            OverrideStatus? status = null;
-            if (item.TryGetProperty("status", out var st) && Str(st, "phase") is { } phase && Enum.TryParse<OverridePhase>(phase, true, out var p))
-                status = new OverrideStatus(p, Int(st, "originalMaxReplicas"), Date(st, "appliedAt"), Date(st, "restoredAt"), Str(st, "message"));
-            list.Add(new CapacityOverride(meta.GetProperty("namespace").GetString()!, meta.GetProperty("name").GetString()!,
-                new OverrideSpec(Str(spec, "target") ?? "", Int(spec, "maxReplicas") ?? 0, Date(spec, "expiresAt"), Str(spec, "proposalId"),
-                    Str(spec, "proposalHash"), approvedBy, Str(spec, "reason")),
-                status, meta.TryGetProperty("deletionTimestamp", out _), finalizers));
-        }
+        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray()) list.Add(ParseOverride(item));
         return list;
+    }
+
+    static CapacityOverride ParseOverride(JsonElement item)
+    {
+        var meta = item.GetProperty("metadata");
+        var spec = item.TryGetProperty("spec", out var sp) ? sp : default;
+        var finalizers = meta.TryGetProperty("finalizers", out var f) ? f.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
+        var approvedBy = Prop(spec, "approvedBy") is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : [];
+        OverrideStatus? status = null;
+        if (item.TryGetProperty("status", out var st) && Str(st, "phase") is { } phase && Enum.TryParse<OverridePhase>(phase, true, out var p))
+            status = new OverrideStatus(p, Int(st, "originalMaxReplicas"), Date(st, "appliedAt"), Date(st, "restoredAt"), Str(st, "message"));
+        return new CapacityOverride(meta.GetProperty("namespace").GetString()!, meta.GetProperty("name").GetString()!,
+            new OverrideSpec(Str(spec, "target") ?? "", Int(spec, "maxReplicas") ?? 0, Date(spec, "expiresAt"), Str(spec, "proposalId"),
+                Str(spec, "proposalHash"), approvedBy, Str(spec, "reason")),
+            status, meta.TryGetProperty("deletionTimestamp", out _), finalizers);
     }
 
     public static HpaState ParseHpa(string json)

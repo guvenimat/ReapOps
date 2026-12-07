@@ -207,7 +207,7 @@ function Detail({ id }: { id: string }) {
       )) : (
         <p className="muted small">No diagnosis yet. The agent diagnoses new and escalated incidents when it is enabled.</p>
       )}
-      <p className="muted small">ReapOps does not execute anything in this release; an approved proposal is recorded and audited only.</p>
+      <p className="muted small">ReapOps executes approved capacity raises only (a temporary, capped CapacityOverride); every other approved proposal is recorded and audited and must be applied by hand.</p>
     </div>
   )
 }

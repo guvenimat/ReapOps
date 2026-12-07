@@ -235,7 +235,30 @@ public class ApprovalUseCaseTests
     }
 
     CreateProposal Creator(ApprovalOptions? options = null) =>
-        new(_incidents, new Diagnoses(), _proposals, _proposals, _notifier, _clock, options ?? new ApprovalOptions { ConsoleUrl = "http://ops.example.test" });
+        new(_incidents, new Diagnoses(), _proposals, _proposals, _notifier, _clock, options ?? new ApprovalOptions { ConsoleUrl = "http://ops.example.test" },
+            new ReapOps.Application.Capacity.CapacityOptions { Namespaces = ["shop"], HardCaps = new() { ["shop/api"] = 16, ["shop/worker"] = 4 } });
+
+    [Theory]
+    [InlineData("api", "12", "2", null)]
+    [InlineData("shop/api", "16", "24", null)]
+    [InlineData("checkout", "4", "2", "is not an autoscaler with a configured hard cap")]
+    [InlineData("api", "17", "2", "above the hard cap 16 for shop/api")]
+    [InlineData("api", "12", "25", "more than the maximum of 24")]
+    [InlineData("api", "12", "0", "greater than 0")]
+    [InlineData("api", "many", "2", "whole number")]
+    public async Task Capacity_raises_are_checked_against_the_hard_caps_when_proposed(string workload, string max, string hours, string? error)
+    {
+        var run = () => Creator().RunAsync(_incident.Id, new ProposalRequest(null, "raise_max_replicas",
+            new Dictionary<string, string> { ["workload"] = workload, ["max_replicas"] = max, ["hours"] = hours }), "Ayse", CancellationToken.None);
+        if (error is null)
+        {
+            Assert.NotNull(await run());
+            return;
+        }
+        var ex = await Assert.ThrowsAsync<DomainException>(run);
+        Assert.Equal(("proposal.parameters", true), (ex.Code, ex.Message.Contains(error, StringComparison.Ordinal)));
+        Assert.Empty(_proposals.All);
+    }
 
     Task<CreatedProposal?> CreateCodeFix(ApprovalOptions? options = null, string summary = "fix") =>
         Creator(options).RunAsync(_incident.Id, new ProposalRequest(null, "code_fix", new Dictionary<string, string> { ["summary"] = summary }), "Ayse", CancellationToken.None);
