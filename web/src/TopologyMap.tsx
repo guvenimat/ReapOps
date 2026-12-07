@@ -193,7 +193,7 @@ export default function TopologyMap({ topology, filters, selection, onSelect, no
         fitView fitViewOptions={{ padding: 0.06, maxZoom: 1 }} minZoom={0.2} maxZoom={2}
         nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} elementsSelectable={false}
         onEdgeClick={(_, e) => onSelect(`edge:${e.id}`)}
-        onEdgeMouseEnter={(_, e) => setHovered(e.id)} onEdgeMouseLeave={() => setHovered(null)}
+        onEdgeMouseMove={(_, e) => setHovered((h) => (h === e.id ? h : e.id))} onEdgeMouseLeave={() => setHovered(null)}
         onMoveStart={(event) => { if (event) moved.current = true }}
         proOptions={{ hideAttribution: true }} forceColorMode="dark"
       >
