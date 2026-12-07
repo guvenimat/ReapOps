@@ -4,6 +4,7 @@ using ReapOps.Application.Approvals;
 using ReapOps.Application.Capacity;
 using ReapOps.Application.Incidents;
 using ReapOps.Application.Nodes;
+using ReapOps.Application.Topology;
 using ReapOps.Application.Ports;
 using ReapOps.Domain.Approvals;
 using ReapOps.Domain.Capacity;
@@ -11,6 +12,11 @@ using ReapOps.Domain.Common;
 using ReapOps.Domain.Incidents;
 
 namespace ReapOps.Api;
+
+public sealed record IncidentCounts(int Critical, int Warning, int Info, int Acknowledged);
+
+public sealed record OverviewView(IncidentCounts Incidents, IReadOnlyList<SloStatus> Slos, int? NodesReady, int? NodesTotal, int PendingApprovals,
+    KillSwitchState KillSwitch);
 
 public sealed record LoginRequest(string? Name, string? Password);
 public sealed record OperatorView(string Name, bool NamedAccount);
@@ -63,6 +69,10 @@ public sealed class ProposalStatusConverter() : JsonStringEnumConverter<Proposal
 [JsonSerializable(typeof(NodeReport))]
 [JsonSerializable(typeof(NodeStatus))]
 [JsonSerializable(typeof(MetricRange))]
+[JsonSerializable(typeof(TopologyView))]
+[JsonSerializable(typeof(OverviewView))]
+[JsonSerializable(typeof(WorkloadDetail))]
+[JsonSerializable(typeof(IncidentChart))]
 public sealed partial class ApiJsonContext : JsonSerializerContext;
 
 public static class ConsoleApi
@@ -201,12 +211,13 @@ public static class ConsoleApi
                 return Unavailable(ex.Message);
             }
         });
-        api.MapGet("/metrics/range", async Task<IResult> (string? series, string? node, string? workload, int? minutes, MetricRanges ranges,
-            CancellationToken ct) =>
+        api.MapGet("/metrics/range", async Task<IResult> (string? series, string? node, string? workload, int? minutes, string? client, string? server,
+            string? source, MetricRanges ranges, CancellationToken ct) =>
         {
             try
             {
-                return Results.Json(await ranges.RangeAsync(series, node, workload, minutes, ct), ApiJsonContext.Default.MetricRange);
+                var edge = client is null && server is null ? null : new EdgeRef(client ?? "", server ?? "", source ?? "service_graph");
+                return Results.Json(await ranges.RangeAsync(series, node, workload, minutes, ct, edge), ApiJsonContext.Default.MetricRange);
             }
             catch (DomainException ex)
             {
@@ -217,6 +228,61 @@ public static class ConsoleApi
                 return Unavailable(ex.Message);
             }
         });
+        api.MapConsoleViews();
+    }
+
+    public static void MapConsoleViews(this RouteGroupBuilder api)
+    {
+        api.MapGet("/topology", async Task<IResult> (string? @namespace, TopologyQueries topology, CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Json(await topology.BuildAsync(@namespace, ct), ApiJsonContext.Default.TopologyView);
+            }
+            catch (DomainException ex)
+            {
+                return Results.Json(new ErrorView(ex.Message), ApiJsonContext.Default.ErrorView, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+            {
+                return Unavailable(ex.Message);
+            }
+        });
+        api.MapGet("/overview", async (IIncidentReader incidents, INodeReader nodes, IProposalReader proposals, ApprovalQueries approvals,
+            ConsoleQueries console, CancellationToken ct) =>
+        {
+            var active = await incidents.ActiveAsync(ct);
+            int? ready = null, total = null;
+            try
+            {
+                var list = await nodes.NodesAsync(ct);
+                (ready, total) = (list.Count(n => n.IsReady), list.Count);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+            {
+            }
+            var counts = new IncidentCounts(active.Count(i => i.Severity == Severity.Critical), active.Count(i => i.Severity == Severity.Warning),
+                active.Count(i => i.Severity == Severity.Info), active.Count(i => i.Status == IncidentStatus.Acknowledged));
+            return Results.Json(new OverviewView(counts, await console.SlosAsync(null, ct), ready, total, (await proposals.PendingAsync(ct)).Count,
+                await approvals.KillSwitchAsync(ct)), ApiJsonContext.Default.OverviewView);
+        });
+        api.MapGet("/workloads/{namespace}/{name}", async Task<IResult> (string @namespace, string name, ConsoleQueries console, CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Json(await console.WorkloadAsync(@namespace, name, ct), ApiJsonContext.Default.WorkloadDetail);
+            }
+            catch (DomainException ex)
+            {
+                return Results.Json(new ErrorView(ex.Message), ApiJsonContext.Default.ErrorView, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+            {
+                return Unavailable(ex.Message);
+            }
+        });
+        api.MapGet("/incidents/{id:guid}/chart", async Task<IResult> (Guid id, ConsoleQueries console, CancellationToken ct) =>
+            await console.ChartAsync(id, ct) is { } chart ? Results.Json(chart, ApiJsonContext.Default.IncidentChart) : NotFound("Incident not found"));
     }
 
     static IResult Unavailable(string message) =>

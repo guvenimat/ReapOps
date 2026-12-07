@@ -76,6 +76,24 @@ monitoring:
         - Name: paid-orders-per-minute
           Direction: down
           Query: (sum(rate(reapseek_orders_paid_total[30m])) or vector(0)) * 60
+  Topology:
+    Hide: [kube-state-metrics, metrics-collector]
+    Components:
+      - { Name: reapseek-worker, Workload: worker, Namespace: reapseek }
+      - { Name: reapseek-sandbox, Workload: sandbox, Namespace: reapseek }
+      - { Name: reapseek-storefront, Workload: storefront, Namespace: reapseek, Role: web }
+      - { Name: reapseek-backoffice, Workload: backoffice, Namespace: reapseek, Role: web }
+    Dependencies:
+      - { From: storefront, To: api, Kind: http }
+      - { From: backoffice, To: api, Kind: http }
+      - { From: api, To: postgres, Kind: db }
+      - { From: api, To: redis, Kind: cache }
+      - { From: api, To: opensearch, Kind: search }
+      - { From: api, To: sandbox, Kind: http }
+      - { From: worker, To: postgres, Kind: db }
+      - { From: worker, To: opensearch, Kind: search }
+      - { From: worker, To: mailpit, Kind: http }
+      - { From: sandbox, To: postgres, Kind: db }
   Cluster:
     NodeConditions: true
     Thresholds:

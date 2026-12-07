@@ -8,6 +8,29 @@ public sealed class MonitoringOptions
     public int IntervalSeconds { get; set; } = 30;
     public List<MonitoredService> Services { get; set; } = [];
     public ClusterMonitoring Cluster { get; set; } = new();
+    public TopologyOptions Topology { get; set; } = new();
+}
+
+public sealed class TopologyOptions
+{
+    public List<TopologyComponent> Components { get; set; } = [];
+    public List<TopologyDependency> Dependencies { get; set; } = [];
+    public List<string> Hide { get; set; } = [];
+}
+
+public sealed class TopologyComponent
+{
+    public string Name { get; set; } = "";
+    public string Workload { get; set; } = "";
+    public string? Namespace { get; set; }
+    public string? Role { get; set; }
+}
+
+public sealed class TopologyDependency
+{
+    public string From { get; set; } = "";
+    public string To { get; set; } = "";
+    public string Kind { get; set; } = "http";
 }
 
 public sealed class ClusterMonitoring
