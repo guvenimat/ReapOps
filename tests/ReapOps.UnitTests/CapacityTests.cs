@@ -1,5 +1,6 @@
 using NetArchTest.Rules;
 using ReapOps.Application.Approvals;
+using ReapOps.Application.Detection;
 using ReapOps.Application.Capacity;
 using ReapOps.Application.Ports;
 using ReapOps.Domain.Agent;
@@ -432,7 +433,48 @@ public class ExecuteApprovedProposalsTests
             Task.FromResult(Overrides.GetValueOrDefault($"{@namespace}/{name}"));
         public Task<IReadOnlyList<CapacityOverride>> OverridesAsync(string @namespace, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<CapacityOverride>>(Overrides.Values.ToList());
-        public Task<HpaState?> HpaAsync(string @namespace, string name, CancellationToken ct) => Task.FromResult<HpaState?>(null);
+        public HpaState? Hpa { get; set; }
+        public Task<HpaState?> HpaAsync(string @namespace, string name, CancellationToken ct) => Task.FromResult(Hpa);
+    }
+
+    sealed class NoMetrics : IMetricsReader
+    {
+        public Task<double?> ScalarAsync(string query, DateTime? at, CancellationToken ct) => Task.FromResult<double?>(null);
+        public Task<IReadOnlyList<string>> MetricNamesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
+        public Task<IReadOnlyList<ReapOps.Domain.Incidents.Sample>> VectorAsync(string query, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ReapOps.Domain.Incidents.Sample>>([]);
+        public Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<MetricSeries>>([]);
+    }
+
+    sealed class OneNode(long freeMemoryMi) : ReapOps.Application.Nodes.INodeReader
+    {
+        public Task<IReadOnlyList<ReapOps.Domain.Nodes.NodeState>> NodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ReapOps.Domain.Nodes.NodeState>>(
+        [
+            new("n1", new Dictionary<string, string> { ["Ready"] = "True" }, new(8000, (2048 + freeMemoryMi) << 20), new(8000, (2048 + freeMemoryMi) << 20), "v1", "os", "k", [], false),
+        ]);
+        public Task<IReadOnlyList<ReapOps.Domain.Nodes.PodPlacement>> PlacementsAsync(string @namespace, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ReapOps.Domain.Nodes.PodPlacement>>(
+                [new(@namespace, "api-1", "api", "n1", "Running", new(100, 2048L << 20), null)]);
+    }
+
+    ExecuteApprovedProposals WithRoom(long freeMemoryMi) => new(_store, _store, _store, _gate, _cluster, _cluster, _clock,
+        new CapacityOptions { Namespaces = ["shop"], HardCaps = new() { ["shop/api"] = 8 } }, new ExecutionOptions(), _incidents, _notifier,
+        new NodeRoomCheck(new ReapOps.Application.Nodes.NodeQueries(new OneNode(freeMemoryMi), new NoMetrics(),
+            new MonitoringOptions { Services = [new MonitoredService { Name = "shop-api", Namespace = "shop" }] })));
+
+    [Fact]
+    public async Task The_executor_refuses_a_raise_without_room_on_the_nodes()
+    {
+        _cluster.Hpa = new HpaState("shop", "api", 2, null, null, "api");
+        var p = Approved(parameters: new() { ["workload"] = "api", ["max_replicas"] = "6", ["hours"] = "1" });
+        await WithRoom(4096).RunAsync(CancellationToken.None);
+        Assert.Equal((ExecutionStatus.Failed, 0), (Of(p).Status, _cluster.Posts));
+        Assert.Contains("not enough room on the nodes: 4 extra replicas x (cpu 100m, memory 2Gi) need room for 4 pods; the nodes fit 2", Of(p).Message);
+
+        var q = Approved(parameters: new() { ["workload"] = "api", ["max_replicas"] = "4", ["hours"] = "1" });
+        await WithRoom(4096).RunAsync(CancellationToken.None);
+        Assert.Equal((ExecutionStatus.Created, 1), (Of(q).Status, _cluster.Posts));
     }
 
     readonly Store _store = new();

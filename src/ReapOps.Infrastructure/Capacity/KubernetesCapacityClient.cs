@@ -171,7 +171,8 @@ public sealed class KubernetesCapacityClient(IConfiguration cfg) : ICapacityRead
         var annotations = meta.TryGetProperty("annotations", out var a) ? a : default;
         var original = Str(annotations, HpaState.OriginalAnnotation) is { } o && int.TryParse(o, CultureInfo.InvariantCulture, out var n) ? n : (int?)null;
         return new HpaState(meta.GetProperty("namespace").GetString()!, meta.GetProperty("name").GetString()!,
-            Int(doc.RootElement.GetProperty("spec"), "maxReplicas") ?? 0, original, Str(annotations, HpaState.OverrideRefAnnotation));
+            Int(doc.RootElement.GetProperty("spec"), "maxReplicas") ?? 0, original, Str(annotations, HpaState.OverrideRefAnnotation),
+            Prop(doc.RootElement.GetProperty("spec"), "scaleTargetRef") is { } target ? Str(target, "name") : null);
     }
 
     static JsonElement? Prop(JsonElement e, string name) =>

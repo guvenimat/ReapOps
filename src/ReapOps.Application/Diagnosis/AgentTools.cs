@@ -93,6 +93,21 @@ public sealed class WorkloadStatusTool(IClusterReader cluster, MonitoringOptions
     }
 }
 
+public sealed class NodeStatusTool(Nodes.NodeQueries nodes) : IAgentTool
+{
+    public ToolSpec Spec => Definition;
+
+    public static readonly ToolSpec Definition = new("node_status",
+        "Show the cluster nodes: conditions (Ready, MemoryPressure, DiskPressure, PIDPressure), capacity and allocatable, the sum of pod requests, CPU, memory and disk usage when node metrics exist, kubelet version, OS and kernel, taints, the pods of the watched namespaces on each node, and pods still waiting for a node. Use it to tell whether the nodes have room for more replicas.",
+        [new ToolParameter("node", "Optional: only this node", Required: false)]);
+
+    public async Task<string> ExecuteAsync(IReadOnlyDictionary<string, string> arguments, CancellationToken ct)
+    {
+        var only = arguments.TryGetValue("node", out var n) && !string.IsNullOrWhiteSpace(n) ? n.Trim() : null;
+        return Nodes.NodeQueries.Render(await nodes.StatusAsync(ct), only);
+    }
+}
+
 public sealed class RecentDeploysTool(IRolloutReader rollouts, MonitoringOptions monitoring, IClock clock) : IAgentTool
 {
     public const int DefaultHours = 24;

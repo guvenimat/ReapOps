@@ -11,7 +11,13 @@ public interface IMetricsReader
 {
     Task<double?> ScalarAsync(string query, DateTime? at, CancellationToken ct);
     Task<IReadOnlyList<string>> MetricNamesAsync(CancellationToken ct);
+    Task<IReadOnlyList<Sample>> VectorAsync(string query, CancellationToken ct);
+    Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct);
 }
+
+public sealed record MetricPoint(DateTime At, double Value);
+
+public sealed record MetricSeries(IReadOnlyDictionary<string, string> Labels, IReadOnlyList<MetricPoint> Points);
 
 public interface IClusterReader
 {

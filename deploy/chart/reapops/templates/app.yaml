@@ -146,8 +146,9 @@ spec:
       labels: {{- include "reapops.labels" "api" | nindent 8 }}
       annotations:
         checksum/capacity: {{ list .Values.capacity .Values.watchNamespaces | toJson | sha256sum }}
+        checksum/monitoring: {{ toJson .Values.monitoring | sha256sum }}
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: reapops-reader
       containers:
         - name: api
           image: reapops-api:{{ .Values.image.tag }}
@@ -194,6 +195,8 @@ spec:
               value: {{ .Values.smtp.from }}
             - name: Notifications__To
               value: {{ .Values.notifyTo }}
+            - name: Prometheus__Url
+              value: {{ .Values.prometheus.url }}
           ports:
             - containerPort: 8080
           livenessProbe:
@@ -209,10 +212,16 @@ spec:
           {{- include "reapops.securityContext" . | nindent 10 }}
           resources: {{- toYaml .Values.api.resources | nindent 12 }}
           volumeMounts:
+            - name: monitoring
+              mountPath: /app/appsettings.Production.json
+              subPath: appsettings.Production.json
             - name: capacity
               mountPath: /app/capacity.json
               subPath: capacity.json
       volumes:
+        - name: monitoring
+          configMap:
+            name: monitoring
         - name: capacity
           configMap:
             name: capacity

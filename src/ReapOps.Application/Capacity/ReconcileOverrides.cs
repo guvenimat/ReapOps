@@ -33,6 +33,7 @@ public sealed class CapacityOptions
     public TimeSpan MaxTtl { get; set; } = TimeSpan.FromHours(24);
     public int IntervalSeconds { get; set; } = 15;
     public List<string> Namespaces { get; set; } = [];
+    public bool RequireNodeRoom { get; set; } = true;
 
     public CapacityLimits Limits() => new(HardCaps.ToDictionary(c => c.Key, c => c.Value, StringComparer.Ordinal), MaxTtl > TimeSpan.Zero ? MaxTtl : TimeSpan.FromHours(24));
 }

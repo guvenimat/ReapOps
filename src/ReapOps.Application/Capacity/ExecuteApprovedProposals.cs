@@ -34,7 +34,7 @@ public sealed record ExecutionRunResult(int Created, int Changed, IReadOnlyList<
 
 public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecutionStore store, IProposalReader proposals, IExecutionGate gate,
     ICapacityOverrideCreator creator, ICapacityReader overrides, IClock clock, CapacityOptions capacity, ExecutionOptions options,
-    IIncidentReader incidents, INotifier notifier)
+    IIncidentReader incidents, INotifier notifier, NodeRoomCheck? room = null)
 {
     public const string Actor = "reapops-executor";
     public const string Reverted = "capacity override reverted by someone else";
@@ -126,6 +126,13 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
                 $"approved at {approvedAt:yyyy-MM-dd HH:mm:ss} UTC, more than {options.MaxDelayAfterApproval.TotalMinutes:0.#} minutes ago; approve it again");
         var (target, error) = capacity.Limits().ResolveRaise(p.Parameters, capacity.Namespaces);
         if (target is null) return With(ExecutionStatus.Failed, error!);
+        if (capacity.RequireNodeRoom && room is not null)
+        {
+            if (await overrides.HpaAsync(target.Namespace, target.Hpa, ct) is not { } hpa)
+                return With(ExecutionStatus.Failed, $"the autoscaler {target.HpaKey} does not exist", target.HpaKey);
+            var check = await room.CheckAsync(target, hpa, ct);
+            if (!check.Fits) return With(ExecutionStatus.Failed, $"not enough room on the nodes: {check.Detail}", target.HpaKey);
+        }
         var name = Execution.OverrideName(p.Hash);
         var expiresAt = now + target.Duration;
         var o = new CapacityOverride(target.Namespace, name, new OverrideSpec(target.Hpa, target.MaxReplicas, expiresAt, p.Id.ToString(), p.Hash,

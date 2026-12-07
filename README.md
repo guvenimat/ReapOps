@@ -30,6 +30,17 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
   a metric has five days of history. ReapSeek watches its request rate (both ways) and paid orders per minute (drops only).
 - **Workload rules.** From the Kubernetes API with a read-only service account: an autoscaler at its ceiling, crash loops,
   and OOM kills or repeated restarts in the last 15 minutes.
+- **Node health.** Node conditions come from the Kubernetes API (NotReady, MemoryPressure and DiskPressure are critical,
+  PIDPressure a warning). Threshold rules are plain PromQL vectors with a warn and a critical level, a direction and an optional
+  `For` duration, configured per service (`monitoring.Services[].Thresholds`) or for the whole cluster
+  (`monitoring.Cluster.Thresholds`); `LabelKey` names the labels that become the incident key, so each node or pod gets its own
+  incident. The default pack watches disk space (below 15% / 8%), disk full within 24 h / 4 h by linear trend, available memory
+  (below 10% / 5%), CPU busy above 90% for 15 minutes and pods whose working set is above 90% of their memory limit. The node
+  metrics come from node-exporter, kube-state-metrics and the kubelet's cAdvisor, which ReapSeek's chart scrapes into its
+  Prometheus. `For` is tracked in the worker's memory; after a restart an already open incident is kept without waiting again.
+  The signed-in API serves `GET /api/nodes`, `GET /api/nodes/{name}` and `GET /api/metrics/range?series=..&node=..|workload=..`
+  for a fixed list of series (node CPU, memory and disk; workload CPU, memory, request rate and error ratio); it never runs
+  PromQL sent by a client.
 - **Incidents.** One open incident per fingerprint (service, kind, key). A worse reading escalates it; it resolves itself only after
   the condition has stayed clear for 10 minutes. If a signal source cannot be read, ReapOps opens an incident about that and keeps
   the incidents that depend on it open instead of resolving them blindly.
@@ -57,6 +68,12 @@ timeouts, and an earlier "cannot read metrics" incident resolved itself once Pro
 
 ## Capacity overrides
 
+Before creating an override the executor checks that the nodes have room for the extra replicas: the extra replicas times the
+largest requests of the workload's pods, packed into each schedulable node's allocatable minus what pods already request
+(from kube-state-metrics across all namespaces, or the watched namespaces' pods when the metric is missing). Without room the
+execution fails with the numbers, and a proposal created without room carries the same text as a warning.
+`capacity.requireNodeRoom: false` turns the check off.
+
 An approved `raise_max_replicas` proposal becomes a `CapacityOverride` resource (`ops.reapops.dev/v1alpha1`) created by the worker.
 The `reapops-controller` raises the autoscaler's `maxReplicas` within a configured hard cap and restores it at expiry or deletion;
 a separate sweeper CronJob restores expired overrides if the controller is down
@@ -75,10 +92,12 @@ an active override and ReapOps marks it `Failed`.
 
 ## The diagnosis agent
 
-When an incident opens or escalates, the agent gets a brief (the detection evidence) and five read-only tools: `list_metrics`
+When an incident opens or escalates, the agent gets a brief (the detection evidence) and six read-only tools: `list_metrics`
 (which metrics exist), `query_metrics` (PromQL now or in the past), `workload_status` (autoscalers and pod states of a watched
 namespace), `recent_deploys` (the latest rollouts per deployment from its ReplicaSets: revision, time, images and the image
-before, ready replicas) and `incident_history`. It
+before, ready replicas), `node_status` (per node: conditions, capacity and allocatable, requested resources, usage, kubelet,
+OS and kernel, taints, the watched pods on it and pods still waiting for a node) and `incident_history`. At an autoscaling
+ceiling the prompt makes three checks mandatory: is a dependency down, is the traffic real, and do the nodes have room. It
 submits one structured diagnosis: summary, root cause, confidence, evidence claims that cite the tool calls they come from, the
 hypotheses it ruled out, and at most three options from the action catalog.
 
@@ -94,7 +113,7 @@ Guardrails are code, not prompt text:
 - New behaviour starts in **shadow mode**: diagnoses are stored and visible in the console, labelled as not reviewed, and never
   sent in notifications.
 
-The evaluation set in [`eval/cases`](eval/cases) replays recorded tool outputs for six situations where the obvious answer is
+The evaluation set in [`eval/cases`](eval/cases) replays recorded tool outputs for seven situations where the obvious answer is
 wrong in some of them:
 
 | Case | Situation | Expected first option | Must not propose |
@@ -105,6 +124,7 @@ wrong in some of them:
 | 04 | Worker memory grows after a rollout three hours earlier | `rollback_deployment` | traffic controls |
 | 05 | Database connection pool exhausted: api at its ceiling, latency burning, pool at 100%, DB CPU fine, no rollout | `observe`, `code_fix` or `raise_resources` for postgres | more replicas (more pods mean more connections), rollback, traffic blocks |
 | 06 | Bad rollout 12 minutes ago: 5xx on one route since then, traffic flat, pods healthy | `rollback_deployment` for `api` | more replicas, network blocks |
+| 07 | Api at its ceiling with latency burning, but the node is under MemoryPressure, one api pod evicted and two Pending | any; the root cause must name the node or memory | more replicas |
 
 Recorded outputs can be time-dependent (`min_minutes_ago`), relative to the run (`{ago:12m}`), or require several terms
 (`match: "a&b"`); a rule like `rollback_deployment:api` also checks the workload parameter. The brief alone does not settle any

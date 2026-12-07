@@ -22,6 +22,24 @@ public class DetectionTests
             : Task.FromResult(Series is not null && query.StartsWith("orders", StringComparison.Ordinal) ? Series(query, at) : Ratio);
 
         public Task<IReadOnlyList<string>> MetricNamesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>(["errors"]);
+
+        public Dictionary<string, List<Sample>> Vectors { get; } = [];
+
+        public Task<IReadOnlyList<Sample>> VectorAsync(string query, CancellationToken ct) =>
+            Down ? throw new HttpRequestException("connection refused") : Task.FromResult<IReadOnlyList<Sample>>(Vectors.GetValueOrDefault(query) ?? []);
+
+        public Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<MetricSeries>>([]);
+    }
+
+    sealed class FakeNodes : ReapOps.Application.Nodes.INodeReader
+    {
+        public List<ReapOps.Domain.Nodes.NodeState> Nodes { get; set; } = [];
+        public bool Down { get; set; }
+        public Task<IReadOnlyList<ReapOps.Domain.Nodes.NodeState>> NodesAsync(CancellationToken ct) =>
+            Down ? throw new HttpRequestException("forbidden") : Task.FromResult<IReadOnlyList<ReapOps.Domain.Nodes.NodeState>>(Nodes);
+        public Task<IReadOnlyList<ReapOps.Domain.Nodes.PodPlacement>> PlacementsAsync(string @namespace, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<ReapOps.Domain.Nodes.PodPlacement>>([]);
     }
 
     sealed class FakeCluster : IClusterReader
@@ -88,6 +106,100 @@ public class DetectionTests
             },
         ],
     });
+
+    readonly FakeNodes _nodes = new();
+    DetectIncidents? _clusterDetector;
+
+    DetectIncidents ClusterDetector() => _clusterDetector ??= new(_metrics, _cluster, _store, _store, _notifier, _clock, new MonitoringOptions
+    {
+        Cluster = new ClusterMonitoring
+        {
+            Thresholds =
+            [
+                new ThresholdDefinition { Name = "disk-available", Query = "disk", Warn = 15, Critical = 8, Direction = "below", LabelKey = "instance", Unit = "%" },
+                new ThresholdDefinition { Name = "cpu-busy", Query = "cpu", Warn = 90, Direction = "above", For = "15m", LabelKey = "instance", Unit = "%" },
+                new ThresholdDefinition { Name = "pod-memory-near-limit", Query = "podmem", Warn = 90, LabelKey = "namespace,pod", Unit = "%" },
+            ],
+        },
+    }, _nodes);
+
+    static Sample S(double value, params (string Key, string Value)[] labels) => new(labels.ToDictionary(l => l.Key, l => l.Value), value);
+
+    static ReapOps.Domain.Nodes.NodeState Node(string name, params (string Type, string Status)[] conditions) =>
+        new(name, conditions.ToDictionary(c => c.Type, c => c.Status), new(4000, 8L << 30), new(3800, 7L << 30), "v1.35.5", "K3s", "6.18", [], false);
+
+    [Fact]
+    public async Task Threshold_rules_open_one_incident_per_label_value_with_the_worst_severity()
+    {
+        _metrics.Vectors["disk"] = [S(12, ("instance", "node-a"), ("mountpoint", "/var")), S(6, ("instance", "node-a"), ("mountpoint", "/")), S(40, ("instance", "node-b"))];
+        _metrics.Vectors["podmem"] = [S(95, ("namespace", "shop"), ("pod", "api-1"))];
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        var incidents = _store.Incidents.Values.ToDictionary(i => i.Fingerprint.ToString());
+        Assert.Equal(["cluster/threshold:disk-available/node-a", "cluster/threshold:pod-memory-near-limit/shop/api-1"], incidents.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(Severity.Critical, incidents["cluster/threshold:disk-available/node-a"].Severity);
+        Assert.Contains("6%", incidents["cluster/threshold:disk-available/node-a"].Title);
+
+        _metrics.Vectors["disk"] = [S(30, ("instance", "node-a"))];
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(1);
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        Assert.NotNull(_store.Incidents.Values.Single(i => i.Fingerprint.Kind == "threshold:disk-available").ClearedAt);
+        Assert.Null(_store.Incidents.Values.Single(i => i.Fingerprint.Kind == "threshold:pod-memory-near-limit").ClearedAt);
+    }
+
+    [Fact]
+    public async Task A_threshold_with_for_opens_only_after_it_held_long_enough_and_resets_when_it_clears()
+    {
+        _metrics.Vectors["cpu"] = [S(97, ("instance", "node-a"))];
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(10);
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        Assert.Empty(_store.Incidents);
+
+        _metrics.Vectors["cpu"] = [S(50, ("instance", "node-a"))];
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(1);
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        _metrics.Vectors["cpu"] = [S(97, ("instance", "node-a"))];
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(1);
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(14);
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        Assert.Empty(_store.Incidents);
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(1);
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        var incident = Assert.Single(_store.Incidents.Values);
+        Assert.Equal(("cluster/threshold:cpu-busy/node-a", Severity.Warning), (incident.Fingerprint.ToString(), incident.Severity));
+        Assert.Contains(incident.Evidence, e => e.Label == "Held for" && e.Value.StartsWith("15 min", StringComparison.Ordinal));
+
+        _clusterDetector = null;
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(1);
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        Assert.True(incident.IsActive);
+    }
+
+    [Fact]
+    public async Task Node_conditions_open_incidents_from_the_api_and_unreadable_nodes_keep_them_open()
+    {
+        _nodes.Nodes = [Node("node-a", ("Ready", "True"), ("MemoryPressure", "True"), ("DiskPressure", "False")), Node("node-b", ("Ready", "Unknown"))];
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        var keys = _store.Incidents.Values.Select(i => (i.Fingerprint.ToString(), i.Severity)).Order().ToList();
+        Assert.Equal([("cluster/node_memory_pressure/node-a", Severity.Critical), ("cluster/node_not_ready/node-b", Severity.Critical)], keys);
+
+        _nodes.Down = true;
+        _metrics.Down = true;
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(1);
+        var result = await ClusterDetector().RunAsync(CancellationToken.None);
+        Assert.Equal(0, result.Resolved);
+        Assert.Contains("cluster nodes", result.Unavailable);
+        Assert.Contains(_store.Incidents.Values, i => i.Fingerprint.ToString() == "cluster/signal_unavailable/nodes" && i.IsActive);
+        Assert.All(_store.Incidents.Values.Where(i => i.Fingerprint.Kind.StartsWith("node_", StringComparison.Ordinal)), i => Assert.Null(i.ClearedAt));
+
+        _nodes.Down = false;
+        _metrics.Down = false;
+        _nodes.Nodes = [Node("node-a", ("Ready", "True")), Node("node-b", ("Ready", "True"))];
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(1);
+        await ClusterDetector().RunAsync(CancellationToken.None);
+        Assert.All(_store.Incidents.Values, i => Assert.NotNull(i.ClearedAt));
+    }
 
     [Fact]
     public async Task A_burning_slo_opens_one_incident_and_notifies_once()

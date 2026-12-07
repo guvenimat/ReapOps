@@ -120,7 +120,7 @@ public class EvalSetTests
 
     static ModelReply Answer(EvalCase c, string? action = null)
     {
-        var (id, workload) = EvaluateDiagnoses.ParseRule(action ?? c.Expect.FirstActions[0]);
+        var (id, workload) = EvaluateDiagnoses.ParseRule(action ?? c.Expect.FirstActions.FirstOrDefault() ?? "observe");
         var parameters = ActionCatalog.Find(id)!.Parameters.ToDictionary(p => p, p => p == "workload" ? workload ?? "api" : "2");
         var cause = string.Join(", ", c.Expect.RootCauseTerms.Select(g => g[0]));
         return new([], new DiagnosisDraft($"Diagnosis: {cause}", $"The cause involves {cause}", Confidence.High,
@@ -131,10 +131,10 @@ public class EvalSetTests
         new EvaluateDiagnoses(new Scripted(next), new Clock(), new AgentOptions()).RunAsync([c], CancellationToken.None, repeat);
 
     [Fact]
-    public void The_set_has_six_cases_that_record_every_tool_and_need_tools_to_solve()
+    public void The_set_has_seven_cases_that_record_every_tool_and_need_tools_to_solve()
     {
         var cases = Cases();
-        Assert.Equal(6, cases.Count);
+        Assert.Equal(7, cases.Count);
         Assert.All(cases, c =>
         {
             Assert.All(AllTools, t => Assert.Contains(c.Recorded, r => r.Tool == t));
@@ -165,6 +165,18 @@ public class EvalSetTests
         var score = Assert.Single((await Run(c, step => step == 0 ? CallEveryTool() : Answer(c, "raise_max_replicas"))).Scores);
         Assert.False(score.FirstAction);
         Assert.False(score.AvoidedForbidden);
+    }
+
+    [Fact]
+    public async Task The_node_pressure_case_forbids_more_replicas_and_needs_node_status()
+    {
+        var c = Cases().Single(x => x.Name == "node-memory-pressure");
+        var score = Assert.Single((await Run(c, step => step == 0 ? CallEveryTool() : Answer(c, "raise_max_replicas"))).Scores);
+        Assert.False(score.AvoidedForbidden);
+        Assert.False(score.Passed);
+        var text = await new ReplayTool(NodeStatusTool.Definition, c.Recorded).ExecuteAsync(new Dictionary<string, string>(), CancellationToken.None);
+        Assert.Contains("MemoryPressure=True", text);
+        Assert.Contains("Pending (Unschedulable)", text);
     }
 
     [Fact]

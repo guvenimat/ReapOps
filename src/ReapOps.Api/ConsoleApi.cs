@@ -3,6 +3,7 @@ using Npgsql;
 using ReapOps.Application.Approvals;
 using ReapOps.Application.Capacity;
 using ReapOps.Application.Incidents;
+using ReapOps.Application.Nodes;
 using ReapOps.Application.Ports;
 using ReapOps.Domain.Approvals;
 using ReapOps.Domain.Capacity;
@@ -20,7 +21,8 @@ public sealed record DecisionRequest(string? Hash, string? Reason);
 public sealed record KillSwitchRequest(bool ExecutionEnabled, string? Reason);
 public sealed record ProposalView(Guid Id, Guid IncidentId, Guid? DiagnosisId, string ActionId, IReadOnlyDictionary<string, string> Parameters,
     Domain.Agent.Risk Risk, string Hash, int RequiredApprovals, ProposalStatus Status, string CreatedBy, DateTime CreatedAt, DateTime ExpiresAt,
-    string? ClosedBy, string? CloseReason, DateTime? ClosedAt, IReadOnlyList<Approval> Approvals, string? Blocked, ExecutionView? Execution)
+    string? ClosedBy, string? CloseReason, DateTime? ClosedAt, IReadOnlyList<Approval> Approvals, string? Blocked, ExecutionView? Execution,
+    string? Warning = null)
 {
     public static ProposalView From(Proposal p, bool namedAccounts, Execution? execution = null) => new(p.Id, p.IncidentId, p.DiagnosisId, p.ActionId,
         p.Parameters, p.Risk, p.Hash, p.RequiredApprovals, p.Status, p.CreatedBy, p.CreatedAt, p.ExpiresAt, p.ClosedBy, p.CloseReason, p.ClosedAt, p.Approvals,
@@ -58,6 +60,9 @@ public sealed class ProposalStatusConverter() : JsonStringEnumConverter<Proposal
 [JsonSerializable(typeof(KillSwitchState))]
 [JsonSerializable(typeof(AuditListView))]
 [JsonSerializable(typeof(ActionListView))]
+[JsonSerializable(typeof(NodeReport))]
+[JsonSerializable(typeof(NodeStatus))]
+[JsonSerializable(typeof(MetricRange))]
 public sealed partial class ApiJsonContext : JsonSerializerContext;
 
 public static class ConsoleApi
@@ -143,7 +148,7 @@ public static class ConsoleApi
             if (await create.RunAsync(id, request, Op(ctx).Name, ct) is not { } created) return NotFound("Incident not found");
             if (created.NotifyError is { } error)
                 logs.CreateLogger("ReapOps.Api.Proposals").LogWarning("Proposal {Proposal} was created but the email failed: {Error}", created.Proposal.Id, error);
-            return Results.Json(ProposalView.From(created.Proposal, sessions.NamedAccounts), ApiJsonContext.Default.ProposalView,
+            return Results.Json(ProposalView.From(created.Proposal, sessions.NamedAccounts) with { Warning = created.Warning }, ApiJsonContext.Default.ProposalView,
                 statusCode: StatusCodes.Status201Created);
         }));
         api.MapPost("/proposals/{id:guid}/approve", async Task<IResult> (Guid id, DecisionRequest req, HttpContext ctx, ApproveProposal approve, OperatorSessions sessions,
@@ -172,7 +177,50 @@ public static class ConsoleApi
             var p = Math.Max(page ?? 0, 0);
             return Results.Json(new AuditListView(await queries.AuditAsync(p, size, ct), p, size), ApiJsonContext.Default.AuditListView);
         });
+        api.MapGet("/nodes", async Task<IResult> (NodeQueries nodes, CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Json(await nodes.StatusAsync(ct), ApiJsonContext.Default.NodeReport);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+            {
+                return Unavailable(ex.Message);
+            }
+        });
+        api.MapGet("/nodes/{name}", async Task<IResult> (string name, NodeQueries nodes, CancellationToken ct) =>
+        {
+            try
+            {
+                return (await nodes.StatusAsync(ct)).Nodes.FirstOrDefault(n => n.Node.Name == name) is { } node
+                    ? Results.Json(node, ApiJsonContext.Default.NodeStatus)
+                    : NotFound("Node not found");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+            {
+                return Unavailable(ex.Message);
+            }
+        });
+        api.MapGet("/metrics/range", async Task<IResult> (string? series, string? node, string? workload, int? minutes, MetricRanges ranges,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Json(await ranges.RangeAsync(series, node, workload, minutes, ct), ApiJsonContext.Default.MetricRange);
+            }
+            catch (DomainException ex)
+            {
+                return Results.Json(new ErrorView(ex.Message), ApiJsonContext.Default.ErrorView, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+            {
+                return Unavailable(ex.Message);
+            }
+        });
     }
+
+    static IResult Unavailable(string message) =>
+        Results.Json(new ErrorView(message), ApiJsonContext.Default.ErrorView, statusCode: StatusCodes.Status503ServiceUnavailable);
 
     static IResult TooManyAttempts(HttpContext ctx, System.Threading.RateLimiting.RateLimitLease lease)
     {
