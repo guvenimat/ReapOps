@@ -140,7 +140,8 @@ public sealed class ProposalRepository(NpgsqlDataSource db) : IProposalReader, I
     static List<Proposal> Restore(IEnumerable<ProposalRecord> rows, IEnumerable<ApprovalRecord> approvals)
     {
         var byProposal = approvals.ToLookup(a => a.ProposalId);
-        return rows.Select(r => Proposal.Restore(r.Id, r.IncidentId, r.DiagnosisId, r.ActionId, AuditLog.ParseDetails(r.Parameters),
+        return rows.Select(r => Proposal.Restore(r.Id, r.IncidentId, r.DiagnosisId, r.ActionId,
+            new SortedDictionary<string, string>(AuditLog.ParseDetails(r.Parameters), StringComparer.Ordinal),
             Enum.Parse<Risk>(r.Risk, true), r.Hash, r.RequiredApprovals, Enum.Parse<ProposalStatus>(r.Status, true), r.CreatedBy, r.CreatedAt,
             r.ExpiresAt, r.ClosedBy, r.CloseReason, r.ClosedAt, byProposal[r.Id].Select(a => new Approval(a.ApprovedBy, a.ProposalHash, a.At)).ToList(),
             r.Version)).ToList();

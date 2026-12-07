@@ -11,8 +11,8 @@ public sealed record ProposalRequest(Guid? DiagnosisId, string ActionId, IReadOn
 
 public sealed record CreatedProposal(Proposal Proposal, string? NotifyError);
 
-public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader diagnoses, IProposalStore store, INotifier notifier, IClock clock,
-    ApprovalOptions options)
+public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader diagnoses, IProposalReader proposals, IProposalStore store,
+    INotifier notifier, IClock clock, ApprovalOptions options)
 {
     public async Task<CreatedProposal?> RunAsync(Guid incidentId, ProposalRequest request, string by, CancellationToken ct)
     {
@@ -23,6 +23,8 @@ public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader d
         var now = clock.UtcNow;
         var proposal = Proposal.Create(Guid.CreateVersion7(now), incidentId, request.DiagnosisId, request.ActionId, request.Parameters, by,
             options.Policy(), now);
+        if ((await proposals.ForIncidentAsync(incidentId, ct)).Any(p => p.Status == ProposalStatus.Pending && p.Hash == proposal.Hash))
+            throw new DomainException("proposal.duplicate", "The same proposal is already waiting for a decision");
         await store.SaveAsync(proposal, ct);
         try
         {

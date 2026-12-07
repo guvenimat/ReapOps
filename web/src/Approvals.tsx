@@ -197,7 +197,7 @@ export function AuditPage() {
                 <td>{time(e.at)}</td>
                 <td>{e.actor}</td>
                 <td><code>{e.action}</code></td>
-                <td>{e.target_type} <code title={e.target_id}>{e.target_id.slice(0, 8)}</code>{e.proposal_hash && <code title={e.proposal_hash}> #{e.proposal_hash.slice(0, 12)}</code>}</td>
+                <td>{e.target_type} <code title={e.target_id}>{/^[0-9a-f-]{36}$/.test(e.target_id) ? `…${e.target_id.slice(-8)}` : e.target_id}</code>{e.proposal_hash && <code title={e.proposal_hash}> #{e.proposal_hash.slice(0, 12)}</code>}</td>
                 <td>{e.reason}</td>
                 <td className="muted small">{Object.entries(e.details).map(([k, v]) => `${k}=${v}`).join(', ')}</td>
               </tr>

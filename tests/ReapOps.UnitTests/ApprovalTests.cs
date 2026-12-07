@@ -235,10 +235,10 @@ public class ApprovalUseCaseTests
     }
 
     CreateProposal Creator(ApprovalOptions? options = null) =>
-        new(_incidents, new Diagnoses(), _proposals, _notifier, _clock, options ?? new ApprovalOptions { ConsoleUrl = "http://ops.example.test" });
+        new(_incidents, new Diagnoses(), _proposals, _proposals, _notifier, _clock, options ?? new ApprovalOptions { ConsoleUrl = "http://ops.example.test" });
 
-    Task<CreatedProposal?> CreateCodeFix(ApprovalOptions? options = null) =>
-        Creator(options).RunAsync(_incident.Id, new ProposalRequest(null, "code_fix", new Dictionary<string, string> { ["summary"] = "fix" }), "Ayse", CancellationToken.None);
+    Task<CreatedProposal?> CreateCodeFix(ApprovalOptions? options = null, string summary = "fix") =>
+        Creator(options).RunAsync(_incident.Id, new ProposalRequest(null, "code_fix", new Dictionary<string, string> { ["summary"] = summary }), "Ayse", CancellationToken.None);
 
     [Fact]
     public async Task The_proposal_email_links_to_the_incident_and_never_to_an_approve_url()
@@ -250,6 +250,16 @@ public class ApprovalUseCaseTests
         Assert.DoesNotContain("/approve", mail.Subject, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(created!.Proposal.Hash[..12], mail.Body);
         Assert.DoesNotContain(created.Proposal.Hash, mail.Body);
+    }
+
+    [Fact]
+    public async Task The_same_proposal_cannot_wait_twice()
+    {
+        var first = (await CreateCodeFix())!.Proposal;
+        Assert.Equal("proposal.duplicate", (await Assert.ThrowsAsync<DomainException>(() => CreateCodeFix())).Code);
+        await new RejectProposal(_proposals, _proposals, _incidents, _clock).RunAsync(first.Id, "Bora", first.Hash, "not now", CancellationToken.None);
+        Assert.NotNull(await CreateCodeFix());
+        Assert.Equal(2, _proposals.All.Count);
     }
 
     [Fact]
@@ -300,7 +310,7 @@ public class ApprovalUseCaseTests
     {
         var overdue = (await CreateCodeFix(new ApprovalOptions { ExpiryMinutes = new() { ["code_fix"] = 10 } }))!.Proposal;
         _clock.UtcNow = Now.AddMinutes(5);
-        var fresh = (await CreateCodeFix())!.Proposal;
+        var fresh = (await CreateCodeFix(summary: "another fix"))!.Proposal;
         var expire = new ExpireProposals(_proposals, _proposals, _incidents, _clock);
         _clock.UtcNow = Now.AddMinutes(11);
         Assert.Equal(1, await expire.RunAsync(CancellationToken.None));
