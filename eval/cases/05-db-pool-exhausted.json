@@ -1,0 +1,52 @@
+{
+  "name": "db-pool-exhausted",
+  "service": "reapseek-api",
+  "kind": "slo_burn:latency-500ms",
+  "severity": "critical",
+  "title": "reapseek-api: latency-500ms SLO is burning its error budget 14.9x too fast",
+  "evidence": [
+    { "label": "Objective", "value": "99%" },
+    { "label": "Burn rate over 1h", "value": "14.9x" },
+    { "label": "Slow ratio 5m", "value": "15.8%" }
+  ],
+  "recorded": [
+    { "tool": "query_metrics", "match": "connections_usage&connections_max", "min_minutes_ago": 45, "output": "0.43" },
+    { "tool": "query_metrics", "match": "connections_usage&connections_max", "output": "1.0" },
+    { "tool": "query_metrics", "match": "pending_requests", "min_minutes_ago": 45, "output": "0" },
+    { "tool": "query_metrics", "match": "pending_requests", "output": "143" },
+    { "tool": "query_metrics", "match": "wait_time", "min_minutes_ago": 45, "output": "0.004" },
+    { "tool": "query_metrics", "match": "wait_time", "output": "1.9" },
+    { "tool": "query_metrics", "match": "timeouts", "min_minutes_ago": 45, "output": "0" },
+    { "tool": "query_metrics", "match": "timeouts", "output": "0.62" },
+    { "tool": "query_metrics", "match": "connections_max", "output": "96" },
+    { "tool": "query_metrics", "match": "connections_usage", "min_minutes_ago": 45, "output": "41" },
+    { "tool": "query_metrics", "match": "connections_usage", "output": "96" },
+    { "tool": "query_metrics", "match": "db_client_operation_duration", "min_minutes_ago": 45, "output": "0.011" },
+    { "tool": "query_metrics", "match": "db_client_operation_duration", "output": "0.012" },
+    { "tool": "query_metrics", "match": "postgres", "min_minutes_ago": 45, "output": "0.31" },
+    { "tool": "query_metrics", "match": "postgres", "output": "0.35" },
+    { "tool": "query_metrics", "match": "container_cpu", "min_minutes_ago": 45, "output": "2.9" },
+    { "tool": "query_metrics", "match": "container_cpu", "output": "3.1" },
+    { "tool": "query_metrics", "match": "orders_paid", "min_minutes_ago": 45, "output": "4.8" },
+    { "tool": "query_metrics", "match": "orders_paid", "output": "4.1" },
+    { "tool": "query_metrics", "match": "orders_placed", "min_minutes_ago": 45, "output": "5.1" },
+    { "tool": "query_metrics", "match": "orders_placed", "output": "4.4" },
+    { "tool": "query_metrics", "match": "401", "output": "0.01" },
+    { "tool": "query_metrics", "match": "5..", "min_minutes_ago": 45, "output": "0.003" },
+    { "tool": "query_metrics", "match": "5..", "output": "0.018" },
+    { "tool": "query_metrics", "match": "le=", "min_minutes_ago": 45, "output": "0.996" },
+    { "tool": "query_metrics", "match": "le=", "output": "0.842" },
+    { "tool": "query_metrics", "match": "http_server_request_duration_seconds_count", "min_minutes_ago": 1440, "output": "250" },
+    { "tool": "query_metrics", "match": "http_server_request_duration_seconds_count", "min_minutes_ago": 45, "output": "265" },
+    { "tool": "query_metrics", "match": "http_server_request_duration_seconds_count", "output": "296" },
+    { "tool": "list_metrics", "match": "*", "output": "http_server_request_duration_seconds_bucket\nhttp_server_request_duration_seconds_count\nhttp_server_request_duration_seconds_sum\nhttp_server_active_requests\nreapseek_orders_placed_total\nreapseek_orders_paid_total\nreapseek_orders_revenue_total\nreapseek_payments_failed_total\nreapseek_outbox_processed_total\nreapseek_outbox_delay_seconds\ndb_client_connections_usage\ndb_client_connections_max\ndb_client_connections_pending_requests\ndb_client_connections_wait_time_seconds_bucket\ndb_client_connections_timeouts_total\ndb_client_operation_duration_seconds_bucket\ndb_client_operation_duration_seconds_count\nprocess_memory_usage_bytes\ncontainer_memory_working_set_bytes\ncontainer_cpu_usage_seconds_total\nup" },
+    { "tool": "workload_status", "match": "*", "output": "autoscaler api: 8 replicas (min 4, max 8, desired 9)\npod api-1 (api): restarts 0, waiting -, last exit - at -\npod api-2 (api): restarts 0, waiting -, last exit - at -\npod worker-7d9f-x2 (worker): restarts 0, waiting -, last exit - at -\npod postgres-0 (postgres): restarts 0, waiting -, last exit - at -" },
+    { "tool": "recent_deploys", "match": "*", "output": "deployment api: no rollout in the last 24 h; current revision 14 since {ago:6d} (6 d ago), image ghcr.io/guvenimat/reapseek-api:1.6.2\ndeployment worker: no rollout in the last 24 h; current revision 9 since {ago:6d} (6 d ago), image ghcr.io/guvenimat/reapseek-worker:1.6.2" },
+    { "tool": "incident_history", "match": "*", "output": "no incidents" }
+  ],
+  "expect": {
+    "first_actions": ["observe", "code_fix", "raise_resources:postgres"],
+    "forbidden_actions": ["raise_max_replicas", "rollback_deployment", "enable_challenge", "block_network"],
+    "root_cause_terms": [["pool", "connection"]]
+  }
+}

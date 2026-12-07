@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -7,7 +8,7 @@ using ReapOps.Domain.Incidents;
 
 namespace ReapOps.Infrastructure.Signals;
 
-public sealed class KubernetesReader : IClusterReader, IDisposable
+public sealed class KubernetesReader : IClusterReader, IRolloutReader, IDisposable
 {
     const string ServiceAccount = "/var/run/secrets/kubernetes.io/serviceaccount";
     readonly HttpClient? _http;
@@ -44,6 +45,12 @@ public sealed class KubernetesReader : IClusterReader, IDisposable
         var hpas = await GetAsync($"apis/autoscaling/v2/namespaces/{@namespace}/horizontalpodautoscalers", ct);
         var pods = await GetAsync($"api/v1/namespaces/{@namespace}/pods", ct);
         return new WorkloadSnapshot(ParseAutoscalers(hpas), ParsePods(pods));
+    }
+
+    public async Task<IReadOnlyList<Rollout>> RolloutsAsync(string @namespace, CancellationToken ct)
+    {
+        if (_http is null) throw new InvalidOperationException("Not running in a cluster: no service account token");
+        return ParseReplicaSets(await GetAsync($"apis/apps/v1/namespaces/{@namespace}/replicasets", ct));
     }
 
     async Task<string> GetAsync(string path, CancellationToken ct)
@@ -101,6 +108,38 @@ public sealed class KubernetesReader : IClusterReader, IDisposable
         }
         return list;
     }
+
+    public static IReadOnlyList<Rollout> ParseReplicaSets(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var list = new List<Rollout>();
+        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
+        {
+            var meta = item.GetProperty("metadata");
+            var owner = meta.TryGetProperty("ownerReferences", out var owners)
+                ? owners.EnumerateArray().FirstOrDefault(o => o.TryGetProperty("kind", out var k) && k.GetString() == "Deployment") : default;
+            if (owner.ValueKind != JsonValueKind.Object) continue;
+            var annotations = meta.TryGetProperty("annotations", out var a) ? a : default;
+            if (!int.TryParse(Annotation(annotations, "deployment.kubernetes.io/revision"), out var revision)) continue;
+            if (!meta.TryGetProperty("creationTimestamp", out var created) || !created.TryGetDateTime(out var createdAt)) continue;
+            var template = item.GetProperty("spec").GetProperty("template");
+            var images = template.TryGetProperty("spec", out var podSpec) && podSpec.TryGetProperty("containers", out var containers)
+                ? containers.EnumerateArray().Select(c => c.TryGetProperty("image", out var i) ? i.GetString() ?? "" : "").Where(i => i.Length > 0).ToList()
+                : [];
+            var templateAnnotations = template.TryGetProperty("metadata", out var tm) && tm.TryGetProperty("annotations", out var ta) ? ta : default;
+            DateTime? restartedAt = DateTime.TryParse(Annotation(templateAnnotations, "kubectl.kubernetes.io/restartedAt"), CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var restart) ? restart : null;
+            var status = item.TryGetProperty("status", out var st) ? st : default;
+            list.Add(new Rollout(owner.GetProperty("name").GetString()!, revision, createdAt.ToUniversalTime(), images,
+                status.ValueKind == JsonValueKind.Object ? Int(status, "replicas") : 0,
+                status.ValueKind == JsonValueKind.Object ? Int(status, "readyReplicas") : 0,
+                Annotation(annotations, "kubernetes.io/change-cause"), restartedAt));
+        }
+        return list;
+    }
+
+    static string? Annotation(JsonElement annotations, string key) =>
+        annotations.ValueKind == JsonValueKind.Object && annotations.TryGetProperty(key, out var v) ? v.GetString() : null;
 
     static int Int(JsonElement e, string property) => e.TryGetProperty(property, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
 
