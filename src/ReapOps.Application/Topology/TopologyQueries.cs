@@ -20,10 +20,11 @@ public sealed record HpaBadge(int Min, int Max, int Current, int Desired, int? O
 
 public sealed record PodSpot(string Name, string? Node, string Phase, string? Reason);
 
-public sealed record TopologyNode(string Name, bool Ready, IReadOnlyList<string> Pressures, NodeUsage Usage, int Incidents, Severity? Severity);
+public sealed record TopologyNode(string Name, bool Ready, IReadOnlyList<string> Pressures, NodeUsage Usage, int Incidents, Severity? Severity,
+    IReadOnlyList<string> IncidentKinds);
 
 public sealed record TopologyWorkload(string Id, string Namespace, string Name, string Kind, string Role, int Replicas, int Ready, HpaBadge? Hpa,
-    string? Service, IReadOnlyList<PodSpot> Pods, string? PrimaryNode, int Incidents, Severity? Severity);
+    string? Service, IReadOnlyList<PodSpot> Pods, string? PrimaryNode, int Incidents, Severity? Severity, IReadOnlyList<string> IncidentKinds);
 
 public sealed record TopologyEdge(string Id, string From, string To, string Kind, IReadOnlyList<string> Sources, double? Rps, double? ErrorRatio,
     double? P95Ms, string Client, string Server, string MetricSource);
@@ -82,9 +83,10 @@ public sealed class TopologyQueries(ITopologyReader reader, NodeQueries nodes, I
 
         var nodeViews = report.Nodes.Select(n =>
         {
-            var (count, worst) = TopologyRules.Summarize(attributed.Where(a => a.Target == new IncidentTarget("node", n.Node.Name)).Select(a => a.Severity));
+            var mine = attributed.Where(a => a.Target == new IncidentTarget("node", n.Node.Name)).ToList();
+            var (count, worst) = TopologyRules.Summarize(mine.Select(a => a.Severity));
             var pressures = n.Node.Conditions.Where(c => c.Key != "Ready" && c.Value == "True").Select(c => c.Key).Order(StringComparer.Ordinal).ToList();
-            return new TopologyNode(n.Node.Name, n.Node.IsReady, pressures, n.Usage, count, worst);
+            return new TopologyNode(n.Node.Name, n.Node.IsReady, pressures, n.Usage, count, worst, Kinds(mine));
         }).ToList();
 
         var workloadViews = workloads.Select(w =>
@@ -96,9 +98,10 @@ public sealed class TopologyQueries(ITopologyReader reader, NodeQueries nodes, I
             var hpa = hpas.FirstOrDefault(h => h.Namespace == w.Namespace && h.Hpa.Target == w.Name).Hpa;
             HpaBadge? badge = hpa is null ? null : new HpaBadge(hpa.Min, hpa.Max, hpa.Current, hpa.Desired, hpa.OriginalMax,
                 overrides.GetValueOrDefault($"{w.Namespace}/{hpa.Name}"));
-            var (count, worst) = TopologyRules.Summarize(attributed.Where(a => a.Target == new IncidentTarget("workload", id)).Select(a => a.Severity));
+            var own = attributed.Where(a => a.Target == new IncidentTarget("workload", id)).ToList();
+            var (count, worst) = TopologyRules.Summarize(own.Select(a => a.Severity));
             return new TopologyWorkload(id, w.Namespace, w.Name, w.Kind, roles[id], w.Replicas, w.Ready, badge, ServiceName(w, aliases),
-                mine.Select(p => new PodSpot(p.Name, p.Node, p.Phase, p.Reason)).ToList(), primary, count, worst);
+                mine.Select(p => new PodSpot(p.Name, p.Node, p.Phase, p.Reason)).ToList(), primary, count, worst, Kinds(own));
         }).ToList();
 
         var samples = new List<EdgeSample>();
@@ -114,6 +117,9 @@ public sealed class TopologyQueries(ITopologyReader reader, NodeQueries nodes, I
     }
 
     static string Id(string ns, string name) => $"{ns}/{name}";
+
+    static List<string> Kinds(List<(IncidentTarget Target, Severity Severity, string Kind)> list) =>
+        list.Select(a => a.Kind).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
 
     static bool Matches(TopologyComponent c, WorkloadState w) =>
         c.Workload == w.Name && (c.Namespace is null or "" || c.Namespace == w.Namespace);
@@ -145,16 +151,16 @@ public sealed class TopologyQueries(ITopologyReader reader, NodeQueries nodes, I
         return result;
     }
 
-    List<(IncidentTarget Target, Severity Severity)> Attribute(IReadOnlyList<Incident> active, NodeReport report, List<WorkloadState> workloads,
+    List<(IncidentTarget Target, Severity Severity, string Kind)> Attribute(IReadOnlyList<Incident> active, NodeReport report, List<WorkloadState> workloads,
         List<PodPlacement> pods)
     {
         var nodeNames = report.Nodes.Select(n => n.Node.Name).ToHashSet(StringComparer.Ordinal);
         var workloadIds = workloads.Select(w => (w.Namespace, w.Name)).ToHashSet();
         var podWorkloads = pods.ToDictionary(p => $"{p.Namespace}/{p.Name}", p => Id(p.Namespace, p.Workload), StringComparer.Ordinal);
         var services = monitoring.Services.ToDictionary(s => s.Name, s => (s.Namespace, s.Workload), StringComparer.Ordinal);
-        var list = new List<(IncidentTarget, Severity)>();
+        var list = new List<(IncidentTarget, Severity, string)>();
         foreach (var i in active)
-            if (Target(i.Fingerprint, nodeNames, workloadIds, podWorkloads, services) is { } t) list.Add((t, i.Severity));
+            if (Target(i.Fingerprint, nodeNames, workloadIds, podWorkloads, services) is { } t) list.Add((t, i.Severity, i.Fingerprint.Kind));
         return list;
     }
 
