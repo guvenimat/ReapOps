@@ -1,9 +1,11 @@
 using System.Text.Json.Serialization;
 using Npgsql;
 using ReapOps.Application.Approvals;
+using ReapOps.Application.Capacity;
 using ReapOps.Application.Incidents;
 using ReapOps.Application.Ports;
 using ReapOps.Domain.Approvals;
+using ReapOps.Domain.Capacity;
 using ReapOps.Domain.Common;
 using ReapOps.Domain.Incidents;
 
@@ -18,14 +20,17 @@ public sealed record DecisionRequest(string? Hash, string? Reason);
 public sealed record KillSwitchRequest(bool ExecutionEnabled, string? Reason);
 public sealed record ProposalView(Guid Id, Guid IncidentId, Guid? DiagnosisId, string ActionId, IReadOnlyDictionary<string, string> Parameters,
     Domain.Agent.Risk Risk, string Hash, int RequiredApprovals, ProposalStatus Status, string CreatedBy, DateTime CreatedAt, DateTime ExpiresAt,
-    string? ClosedBy, string? CloseReason, DateTime? ClosedAt, IReadOnlyList<Approval> Approvals, string? Blocked)
+    string? ClosedBy, string? CloseReason, DateTime? ClosedAt, IReadOnlyList<Approval> Approvals, string? Blocked, ExecutionView? Execution)
 {
-    public static ProposalView From(Proposal p, bool namedAccounts) => new(p.Id, p.IncidentId, p.DiagnosisId, p.ActionId, p.Parameters, p.Risk, p.Hash,
-        p.RequiredApprovals, p.Status, p.CreatedBy, p.CreatedAt, p.ExpiresAt, p.ClosedBy, p.CloseReason, p.ClosedAt, p.Approvals,
+    public static ProposalView From(Proposal p, bool namedAccounts, Execution? execution = null) => new(p.Id, p.IncidentId, p.DiagnosisId, p.ActionId,
+        p.Parameters, p.Risk, p.Hash, p.RequiredApprovals, p.Status, p.CreatedBy, p.CreatedAt, p.ExpiresAt, p.ClosedBy, p.CloseReason, p.ClosedAt, p.Approvals,
         p.Status == ProposalStatus.Pending && p.RequiredApprovals > 1 && !namedAccounts
             ? $"Needs {p.RequiredApprovals} approvals from named accounts; the shared console login cannot approve it. Configure Console:Operators."
-            : null);
+            : null,
+        execution is null ? null : new ExecutionView(execution.Status.ToString().ToLowerInvariant(), execution.Message, execution.Target,
+            execution.OverrideRef, execution.ExpiresAt, execution.UpdatedAt));
 }
+public sealed record ExecutionView(string Status, string? Message, string? Target, string? OverrideRef, DateTime? ExpiresAt, DateTime UpdatedAt);
 public sealed record ProposalListView(IReadOnlyList<ProposalView> Proposals, bool NamedAccounts);
 public sealed record ActionListView(IReadOnlyList<Domain.Agent.CatalogAction> Actions);
 public sealed record AuditListView(IReadOnlyList<AuditEntry> Entries, int Page, int PageSize);
@@ -123,9 +128,14 @@ public static class ConsoleApi
 
         api.MapGet("/actions", () => Results.Json(new ActionListView(Domain.Agent.ActionCatalog.All.Where(a => a.Id != Domain.Agent.ActionCatalog.Observe).ToList()),
             ApiJsonContext.Default.ActionListView));
-        api.MapGet("/incidents/{id:guid}/proposals", async (Guid id, ApprovalQueries queries, OperatorSessions sessions, CancellationToken ct) =>
-            Results.Json(new ProposalListView((await queries.ForIncidentAsync(id, ct)).Select(p => ProposalView.From(p, sessions.NamedAccounts)).ToList(),
-                sessions.NamedAccounts), ApiJsonContext.Default.ProposalListView));
+        api.MapGet("/incidents/{id:guid}/proposals", async Task<IResult> (Guid id, ApprovalQueries queries, IExecutionReader executions, OperatorSessions sessions,
+            CancellationToken ct) =>
+        {
+            var byProposal = (await executions.ForIncidentAsync(id, ct)).ToDictionary(e => e.ProposalId);
+            return Results.Json(new ProposalListView((await queries.ForIncidentAsync(id, ct))
+                .Select(p => ProposalView.From(p, sessions.NamedAccounts, byProposal.GetValueOrDefault(p.Id))).ToList(),
+                sessions.NamedAccounts), ApiJsonContext.Default.ProposalListView);
+        });
         api.MapPost("/incidents/{id:guid}/proposals", async Task<IResult> (Guid id, CreateProposalRequest req, HttpContext ctx, CreateProposal create,
             OperatorSessions sessions, ILoggerFactory logs, CancellationToken ct) => await Decide(async () =>
         {

@@ -34,6 +34,8 @@ public static class DependencyInjection
         services.AddSingleton<SettingsRepository>();
         services.AddSingleton<IExecutionGate>(sp => sp.GetRequiredService<SettingsRepository>());
         services.AddSingleton<IAuditReader>(sp => sp.GetRequiredService<SettingsRepository>());
+        services.AddSingleton<ExecutionRepository>();
+        services.AddSingleton<IExecutionReader>(sp => sp.GetRequiredService<ExecutionRepository>());
         return services;
     }
 
@@ -44,6 +46,16 @@ public static class DependencyInjection
         services.AddSingleton<ICapacityWriter>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
         services.AddSingleton<IAuditWriter, AuditWriter>();
         services.AddSingleton<ReconcileOverrides>();
+        return services;
+    }
+
+    public static IServiceCollection AddReapOpsExecutor(this IServiceCollection services)
+    {
+        services.AddSingleton<KubernetesCapacityClient>();
+        services.AddSingleton<ICapacityReader>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
+        services.AddSingleton<ICapacityOverrideCreator>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
+        services.AddSingleton<IExecutionStore>(sp => sp.GetRequiredService<ExecutionRepository>());
+        services.AddSingleton<ExecuteApprovedProposals>();
         return services;
     }
 

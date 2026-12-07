@@ -2,6 +2,8 @@ using NetArchTest.Rules;
 using ReapOps.Application.Approvals;
 using ReapOps.Application.Capacity;
 using ReapOps.Application.Ports;
+using ReapOps.Domain.Agent;
+using ReapOps.Domain.Approvals;
 using ReapOps.Domain.Capacity;
 using ReapOps.Infrastructure.Capacity;
 
@@ -68,6 +70,8 @@ public class ReconcileOverridesTests
             Task.FromResult<IReadOnlyList<CapacityOverride>>(Overrides.Values.Where(o => o.Namespace == @namespace).OrderBy(o => o.Name).ToList());
 
         public Task<HpaState?> HpaAsync(string @namespace, string name, CancellationToken ct) => Task.FromResult(Hpas.GetValueOrDefault($"{@namespace}/{name}"));
+
+        public Task<CapacityOverride?> OverrideAsync(string @namespace, string name, CancellationToken ct) => Task.FromResult(Overrides.GetValueOrDefault(name));
 
         public Task ApplyAsync(HpaState hpa, int maxReplicas, string overrideRef, CancellationToken ct)
         {
@@ -294,6 +298,8 @@ public class CapacityAdapterTests
         Assert.Equal("""{"metadata":{"annotations":{"ops.reapops.dev/original-max-replicas":null,"ops.reapops.dev/override":null}},"spec":{"maxReplicas":2}}""",
             KubernetesCapacityClient.HpaPatch(2, null, null));
         Assert.Contains("\"phase\":\"Held\"", KubernetesCapacityClient.StatusPatch(new OverrideStatus(OverridePhase.Held, Message: "kill switch")));
+        Assert.Equal("""{"apiVersion":"ops.reapops.dev/v1alpha1","kind":"CapacityOverride","metadata":{"name":"p-abc","namespace":"shop","labels":{"app.kubernetes.io/managed-by":"reapops-executor"}},"spec":{"target":"api","maxReplicas":6,"expiresAt":"2026-12-07T14:00:00Z","proposalId":"p1","proposalHash":"abc","approvedBy":["Bora"],"reason":"r"}}""",
+            KubernetesCapacityClient.CreateBody(new CapacityOverride("shop", "p-abc", new OverrideSpec("api", 6, new DateTime(2026, 12, 7, 14, 0, 0, DateTimeKind.Utc), "p1", "abc", ["Bora"], "r"), null, false, [])));
     }
 }
 
@@ -305,7 +311,223 @@ public class CapacityArchitectureTests
             .ShouldNot().HaveDependencyOnAny("ReapOps.Application.Capacity", "ReapOps.Domain.Capacity").GetResult().IsSuccessful);
 
     [Fact]
+    public void Only_the_executor_can_create_capacity_overrides()
+    {
+        var types = Types.InAssembly(typeof(ExecuteApprovedProposals).Assembly);
+        Assert.True(types.That().HaveDependencyOn("ReapOps.Application.Capacity.ICapacityOverrideCreator").And().DoNotHaveName(nameof(ICapacityOverrideCreator))
+            .Should().HaveName(nameof(ExecuteApprovedProposals)).GetResult().IsSuccessful);
+        Assert.True(types.That().ResideInNamespace("ReapOps.Application.Approvals").Or().ResideInNamespace("ReapOps.Application.Diagnosis")
+            .ShouldNot().HaveDependencyOnAny("ReapOps.Application.Capacity.ICapacityOverrideCreator", "ReapOps.Application.Capacity.ICapacityWriter",
+                "ReapOps.Application.Capacity.ExecuteApprovedProposals").GetResult().IsSuccessful);
+    }
+
+    [Fact]
     public void Only_the_reconcile_use_case_depends_on_the_capacity_writer() =>
         Assert.True(Types.InAssembly(typeof(ReconcileOverrides).Assembly).That().HaveDependencyOn("ReapOps.Application.Capacity.ICapacityWriter")
             .And().DoNotHaveName(nameof(ICapacityWriter)).Should().HaveName(nameof(ReconcileOverrides)).GetResult().IsSuccessful);
+}
+
+public class ExecuteApprovedProposalsTests
+{
+    static readonly DateTime Start = new(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+    static readonly Guid IncidentId = Guid.Parse("0193a000-0000-7000-8000-000000000002");
+
+    sealed class Clock : IClock
+    {
+        public DateTime UtcNow { get; set; } = Start;
+    }
+
+    sealed class Gate : IExecutionGate
+    {
+        public bool Enabled = true;
+        public Task<bool> IsExecutionEnabledAsync(CancellationToken ct) => Task.FromResult(Enabled);
+        public Task<KillSwitchState> KillSwitchAsync(CancellationToken ct) => Task.FromResult(new KillSwitchState(Enabled, null, null, null));
+    }
+
+    sealed class Store : IExecutionReader, IExecutionStore, IProposalReader
+    {
+        public readonly Dictionary<Guid, Proposal> Proposals = [];
+        public readonly Dictionary<Guid, Execution> Executions = [];
+        public readonly List<(string Actor, ExecutionStatus Status)> Saves = [];
+
+        public Task<IReadOnlyList<Guid>> CandidatesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<Guid>>(Proposals.Values
+            .Where(p => p.Status == ProposalStatus.Approved && (!Executions.TryGetValue(p.Id, out var e) || e.Status == ExecutionStatus.Held))
+            .Select(p => p.Id).ToList());
+        public Task<Execution?> GetAsync(Guid proposalId, CancellationToken ct) => Task.FromResult(Executions.GetValueOrDefault(proposalId));
+        public Task<IReadOnlyList<Execution>> OpenAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<Execution>>(Executions.Values
+            .Where(e => e.Status is ExecutionStatus.Created or ExecutionStatus.Applied).ToList());
+        public Task<IReadOnlyList<Execution>> ForIncidentAsync(Guid incidentId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<Execution>>(Executions.Values.Where(e => e.IncidentId == incidentId).ToList());
+
+        public Task SaveAsync(Execution execution, string actor, CancellationToken ct)
+        {
+            Executions[execution.ProposalId] = execution;
+            Saves.Add((actor, execution.Status));
+            return Task.CompletedTask;
+        }
+
+        Task<Proposal?> IProposalReader.GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Proposals.GetValueOrDefault(id));
+        Task<IReadOnlyList<Proposal>> IProposalReader.ForIncidentAsync(Guid incidentId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<Proposal>>(Proposals.Values.ToList());
+        public Task<IReadOnlyList<Proposal>> PendingAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<Proposal>>([]);
+    }
+
+    sealed class Cluster : ICapacityOverrideCreator, ICapacityReader
+    {
+        public readonly Dictionary<string, CapacityOverride> Overrides = [];
+        public int Posts;
+
+        public Task<bool> CreateAsync(CapacityOverride o, CancellationToken ct)
+        {
+            Posts++;
+            return Task.FromResult(Overrides.TryAdd(o.Ref, o));
+        }
+
+        public Task<CapacityOverride?> OverrideAsync(string @namespace, string name, CancellationToken ct) =>
+            Task.FromResult(Overrides.GetValueOrDefault($"{@namespace}/{name}"));
+        public Task<IReadOnlyList<CapacityOverride>> OverridesAsync(string @namespace, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<CapacityOverride>>(Overrides.Values.ToList());
+        public Task<HpaState?> HpaAsync(string @namespace, string name, CancellationToken ct) => Task.FromResult<HpaState?>(null);
+    }
+
+    readonly Store _store = new();
+    readonly Cluster _cluster = new();
+    readonly Gate _gate = new();
+    readonly Clock _clock = new();
+    readonly ExecuteApprovedProposals _execute;
+
+    public ExecuteApprovedProposalsTests() => _execute = new ExecuteApprovedProposals(_store, _store, _store, _gate, _cluster, _cluster, _clock,
+        new CapacityOptions { Namespaces = ["shop"], HardCaps = new() { ["shop/api"] = 8, ["other/api"] = 8 } }, new ExecutionOptions());
+
+    Proposal Approved(string action = "raise_max_replicas", Dictionary<string, string>? parameters = null)
+    {
+        var p = Proposal.Create(Guid.NewGuid(), IncidentId, null, action,
+            parameters ?? new Dictionary<string, string> { ["workload"] = "api", ["max_replicas"] = "6", ["hours"] = "2" }, "Ayse", ApprovalPolicy.Default, _clock.UtcNow);
+        p.Approve("Bora", p.Hash, _clock.UtcNow);
+        _store.Proposals[p.Id] = p;
+        return p;
+    }
+
+    Execution Of(Proposal p) => _store.Executions[p.Id];
+
+    Task Run() => _execute.RunAsync(CancellationToken.None);
+
+    [Fact]
+    public async Task An_approved_raise_creates_one_deterministic_override_and_retries_count_as_success()
+    {
+        var p = Approved();
+        await Run();
+        var o = Assert.Single(_cluster.Overrides.Values);
+        Assert.Equal(($"p-{p.Hash[..12]}", "shop", "api", 6, Start.AddHours(2), p.Hash, p.Id.ToString()),
+            (o.Name, o.Namespace, o.Spec.Target, o.Spec.MaxReplicas, o.Spec.ExpiresAt, o.Spec.ProposalHash, o.Spec.ProposalId));
+        Assert.Equal(["Bora"], o.Spec.ApprovedBy);
+        Assert.Equal((ExecutionStatus.Created, "shop/api", $"shop/p-{p.Hash[..12]}"), (Of(p).Status, Of(p).Target, Of(p).OverrideRef));
+        Assert.All(_store.Saves, s => Assert.Equal(ExecuteApprovedProposals.Actor, s.Actor));
+
+        _store.Executions.Remove(p.Id);
+        await Run();
+        Assert.Equal((2, 1, ExecutionStatus.Created), (_cluster.Posts, _cluster.Overrides.Count, Of(p).Status));
+        Assert.Contains("already existed", Of(p).Message);
+        await Run();
+        Assert.Equal(2, _cluster.Posts);
+    }
+
+    [Fact]
+    public async Task The_override_status_is_mirrored_once_per_change()
+    {
+        var p = Approved();
+        await Run();
+        var o = Assert.Single(_cluster.Overrides.Values);
+        _cluster.Overrides[o.Ref] = o with { Status = new OverrideStatus(OverridePhase.Applied, 2, Start, null, "maxReplicas raised from 2 to 6") };
+        await Run();
+        await Run();
+        Assert.Equal((ExecutionStatus.Applied, "maxReplicas raised from 2 to 6"), (Of(p).Status, Of(p).Message));
+        _cluster.Overrides[o.Ref] = o with { Status = new OverrideStatus(OverridePhase.Expired, 2, Start, Start.AddHours(2), "maxReplicas restored to 2 (expired)") };
+        await Run();
+        await Run();
+        Assert.Equal(ExecutionStatus.Expired, Of(p).Status);
+        Assert.Equal([ExecutionStatus.Created, ExecutionStatus.Applied, ExecutionStatus.Expired], _store.Saves.Select(s => s.Status));
+    }
+
+    [Fact]
+    public async Task A_rejected_or_deleted_override_closes_the_execution()
+    {
+        var p = Approved();
+        await Run();
+        var o = Assert.Single(_cluster.Overrides.Values);
+        _cluster.Overrides[o.Ref] = o with { Status = new OverrideStatus(OverridePhase.Rejected, Message: "another override is already active") };
+        await Run();
+        Assert.Equal((ExecutionStatus.Rejected, "another override is already active"), (Of(p).Status, Of(p).Message));
+
+        var q = Approved(parameters: new() { ["workload"] = "api", ["max_replicas"] = "7", ["hours"] = "1" });
+        await Run();
+        _cluster.Overrides.Remove(Of(q).OverrideRef!);
+        await Run();
+        Assert.Equal(ExecutionStatus.Expired, Of(q).Status);
+    }
+
+    [Fact]
+    public async Task The_kill_switch_holds_the_execution_until_it_is_enabled()
+    {
+        _gate.Enabled = false;
+        var p = Approved();
+        await Run();
+        await Run();
+        Assert.Equal((ExecutionStatus.Held, 0), (Of(p).Status, _cluster.Posts));
+        Assert.Single(_store.Saves);
+        _gate.Enabled = true;
+        _clock.UtcNow = Start.AddMinutes(5);
+        await Run();
+        Assert.Equal((ExecutionStatus.Created, 1), (Of(p).Status, _cluster.Posts));
+    }
+
+    [Fact]
+    public async Task A_stale_approval_expires_instead_of_executing()
+    {
+        var p = Approved();
+        _clock.UtcNow = Start.AddMinutes(16);
+        await Run();
+        Assert.Equal((ExecutionStatus.Expired, 0), (Of(p).Status, _cluster.Posts));
+        Assert.Contains("approve it again", Of(p).Message);
+    }
+
+    [Fact]
+    public async Task A_tampered_proposal_fails_the_integrity_check()
+    {
+        var p = Approved();
+        var tampered = Proposal.Restore(p.Id, p.IncidentId, null, p.ActionId,
+            new Dictionary<string, string>(p.Parameters) { ["max_replicas"] = "8" }, p.Risk, p.Hash, p.RequiredApprovals, p.Status, p.CreatedBy,
+            p.CreatedAt, p.ExpiresAt, p.ClosedBy, p.CloseReason, p.ClosedAt, p.Approvals, p.Version);
+        _store.Proposals[p.Id] = tampered;
+        await Run();
+        Assert.Equal((ExecutionStatus.Failed, 0), (Of(p).Status, _cluster.Posts));
+        Assert.StartsWith("integrity", Of(p).Message);
+    }
+
+    [Theory]
+    [InlineData("checkout", "6", "2", "is not an autoscaler with a configured hard cap")]
+    [InlineData("api", "9", "2", "above the hard cap 8")]
+    [InlineData("api", "6", "30", "more than the maximum of 24")]
+    public async Task Raises_outside_the_caps_fail_without_creating_anything(string workload, string max, string hours, string message)
+    {
+        var p = Proposal.Restore(Guid.NewGuid(), IncidentId, null, "raise_max_replicas",
+            new Dictionary<string, string> { ["workload"] = workload, ["max_replicas"] = max, ["hours"] = hours }, Risk.Medium,
+            Proposal.ComputeHash(IncidentId, "raise_max_replicas", new Dictionary<string, string> { ["workload"] = workload, ["max_replicas"] = max, ["hours"] = hours }),
+            1, ProposalStatus.Approved, "Ayse", Start, Start.AddMinutes(30), "Bora", "approved", Start, [new Approval("Bora", "h", Start)], 1);
+        _store.Proposals[p.Id] = p;
+        await Run();
+        Assert.Equal((ExecutionStatus.Failed, 0), (Of(p).Status, _cluster.Posts));
+        Assert.Contains(message, Of(p).Message);
+    }
+
+    [Fact]
+    public async Task Other_actions_are_marked_unsupported_once()
+    {
+        var p = Approved("code_fix", new() { ["summary"] = "fix the pool" });
+        await Run();
+        await Run();
+        Assert.Equal((ExecutionStatus.Unsupported, ExecuteApprovedProposals.Unsupported), (Of(p).Status, Of(p).Message));
+        Assert.Single(_store.Saves);
+        Assert.Equal(0, _cluster.Posts);
+    }
 }

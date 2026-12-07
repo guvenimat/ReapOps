@@ -10,6 +10,7 @@ if (args is ["health", "heartbeat", var maxAge])
 }
 
 var builder = Host.CreateApplicationBuilder(args);
+builder.Configuration.AddJsonFile("capacity.json", optional: true);
 var capacity = new CapacityOptions();
 builder.Configuration.GetSection("Capacity").Bind(capacity);
 builder.Services.AddSingleton(capacity);

@@ -26,7 +26,11 @@ export type Proposal = {
   id: string; incident_id: string; diagnosis_id: string | null; action_id: string; parameters: Record<string, string>; risk: Risk
   hash: string; required_approvals: number; status: 'pending' | 'approved' | 'rejected' | 'expired'; created_by: string; created_at: string
   expires_at: string; closed_by: string | null; close_reason: string | null; closed_at: string | null
-  approvals: { by: string; hash: string; at: string }[]; blocked: string | null
+  approvals: { by: string; hash: string; at: string }[]; blocked: string | null; execution: Execution | null
+}
+export type Execution = {
+  status: 'held' | 'created' | 'applied' | 'expired' | 'rejected' | 'failed' | 'unsupported'; message: string | null
+  target: string | null; override_ref: string | null; expires_at: string | null; updated_at: string
 }
 export type CatalogAction = { id: string; description: string; risk: Risk; rollback: string; parameters: string[] }
 export type KillSwitch = { execution_enabled: boolean; changed_by: string | null; changed_at: string | null; reason: string | null }

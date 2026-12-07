@@ -44,6 +44,9 @@ capacity:
   hardCaps:
     reapseek/api: 16
 
+execution:
+  maxDelayAfterApproval: "00:15:00"
+
 kyverno:
   enabled: true
   globalCeiling: 16

@@ -55,6 +55,7 @@ spec:
       labels: {{- include "reapops.labels" "worker" | nindent 8 }}
       annotations:
         checksum/monitoring: {{ toJson .Values.monitoring | sha256sum }}
+        checksum/capacity: {{ list .Values.capacity .Values.watchNamespaces | toJson | sha256sum }}
     spec:
       serviceAccountName: reapops-reader
       containers:
@@ -73,6 +74,8 @@ spec:
               value: {{ .Values.smtp.from }}
             - name: Notifications__To
               value: {{ .Values.notifyTo }}
+            - name: Execution__MaxDelayAfterApproval
+              value: {{ .Values.execution.maxDelayAfterApproval | quote }}
             - name: Agent__Mode
               value: {{ .Values.agent.mode }}
             - name: Llm__Model
@@ -104,10 +107,16 @@ spec:
             - name: monitoring
               mountPath: /app/appsettings.Production.json
               subPath: appsettings.Production.json
+            - name: capacity
+              mountPath: /app/capacity.json
+              subPath: capacity.json
       volumes:
         - name: monitoring
           configMap:
             name: monitoring
+        - name: capacity
+          configMap:
+            name: capacity
 ---
 apiVersion: v1
 kind: Service
@@ -135,6 +144,8 @@ spec:
   template:
     metadata:
       labels: {{- include "reapops.labels" "api" | nindent 8 }}
+      annotations:
+        checksum/capacity: {{ list .Values.capacity .Values.watchNamespaces | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
       containers:
@@ -197,6 +208,14 @@ spec:
             periodSeconds: 5
           {{- include "reapops.securityContext" . | nindent 10 }}
           resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          volumeMounts:
+            - name: capacity
+              mountPath: /app/capacity.json
+              subPath: capacity.json
+      volumes:
+        - name: capacity
+          configMap:
+            name: capacity
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

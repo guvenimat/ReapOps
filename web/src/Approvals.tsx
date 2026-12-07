@@ -83,7 +83,7 @@ export function Proposals({ incidentId, active, draft, setDraft }: { incidentId:
       </div>
       {draft && <ProposeForm key={JSON.stringify(draft)} incidentId={incidentId} draft={draft} actions={actions} onDone={() => { setDraft(null); load() }} onCancel={() => setDraft(null)} />}
       {items === undefined ? <p className="muted small">Loading…</p> : items.length === 0 ? (
-        <p className="muted small">No proposals. Nothing is changed without one, and nothing is executed in this release.</p>
+        <p className="muted small">No proposals. Nothing is changed without one; only approved capacity raises are executed.</p>
       ) : items.map((p) => <ProposalCard key={p.id} p={p} onChange={load} />)}
     </section>
   )
@@ -126,6 +126,10 @@ function ProposeForm({ incidentId, draft, actions, onDone, onCancel }: { inciden
   )
 }
 
+const executionClass: Record<string, string> = {
+  held: 'pending', created: 'pending', applied: 'resolved', expired: 'expired', rejected: 'rejected', failed: 'engaged', unsupported: 'expired',
+}
+
 function ProposalCard({ p, onChange }: { p: Proposal; onChange: () => void }) {
   const now = useNow(1000)
   const [error, setError] = useState<string>()
@@ -160,6 +164,13 @@ function ProposalCard({ p, onChange }: { p: Proposal; onChange: () => void }) {
         {p.closed_at && p.status !== 'approved' ? ` · ${p.status}${p.closed_by ? ` by ${p.closed_by}` : ''}: ${p.close_reason ?? ''}` : ''}
       </p>
       {p.blocked && <p className="error small">{p.blocked}</p>}
+      {p.execution && (
+        <p className="small execution" data-testid="execution">
+          <span className={`status ${executionClass[p.execution.status]}`}>execution {p.execution.status}</span>
+          {p.execution.status === 'applied' && p.execution.expires_at && <span className="muted"> until {time(p.execution.expires_at)} ({countdown(p.execution.expires_at, now)})</span>}
+          {p.execution.message && <span className="muted"> · {p.execution.message}</span>}
+        </p>
+      )}
       {p.status === 'pending' && (
         <div className="actions">
           <button className="primary" onClick={() => decide(() => api.approve(p.id, p.hash))} disabled={!!p.blocked} data-testid="approve">Approve</button>

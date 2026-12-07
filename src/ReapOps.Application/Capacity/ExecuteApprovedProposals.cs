@@ -1,0 +1,113 @@
+using ReapOps.Application.Approvals;
+using ReapOps.Application.Ports;
+using ReapOps.Domain.Agent;
+using ReapOps.Domain.Approvals;
+using ReapOps.Domain.Capacity;
+
+namespace ReapOps.Application.Capacity;
+
+public interface ICapacityOverrideCreator
+{
+    Task<bool> CreateAsync(CapacityOverride o, CancellationToken ct);
+}
+
+public interface IExecutionReader
+{
+    Task<IReadOnlyList<Guid>> CandidatesAsync(CancellationToken ct);
+    Task<Execution?> GetAsync(Guid proposalId, CancellationToken ct);
+    Task<IReadOnlyList<Execution>> OpenAsync(CancellationToken ct);
+    Task<IReadOnlyList<Execution>> ForIncidentAsync(Guid incidentId, CancellationToken ct);
+}
+
+public interface IExecutionStore
+{
+    Task SaveAsync(Execution execution, string actor, CancellationToken ct);
+}
+
+public sealed class ExecutionOptions
+{
+    public TimeSpan MaxDelayAfterApproval { get; set; } = TimeSpan.FromMinutes(15);
+    public int IntervalSeconds { get; set; } = 15;
+}
+
+public sealed record ExecutionRunResult(int Created, int Changed, IReadOnlyList<string> Errors);
+
+public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecutionStore store, IProposalReader proposals, IExecutionGate gate,
+    ICapacityOverrideCreator creator, ICapacityReader overrides, IClock clock, CapacityOptions capacity, ExecutionOptions options)
+{
+    public const string Actor = "reapops-executor";
+    public const string Unsupported = "no executor for this action yet; apply it by hand";
+
+    public async Task<ExecutionRunResult> RunAsync(CancellationToken ct)
+    {
+        int created = 0, changed = 0;
+        var errors = new List<string>();
+        var enabled = await gate.IsExecutionEnabledAsync(ct);
+        foreach (var id in await executions.CandidatesAsync(ct))
+        {
+            try
+            {
+                if (await proposals.GetAsync(id, ct) is not { Status: ProposalStatus.Approved } p) continue;
+                var before = await executions.GetAsync(id, ct);
+                var after = await DecideAsync(p, before, enabled, ct);
+                if (after is null) continue;
+                await store.SaveAsync(after, Actor, ct);
+                if (after.Status == ExecutionStatus.Created) created++;
+                else changed++;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                errors.Add($"proposal {id}: {ex.Message}");
+            }
+        }
+        foreach (var e in await executions.OpenAsync(ct))
+        {
+            if (e.OverrideRef?.Split('/') is not [var ns, var name]) continue;
+            try
+            {
+                var (status, message) = Execution.Mirror(await overrides.OverrideAsync(ns, name, ct));
+                if (status == e.Status && (message is null || message == e.Message)) continue;
+                await store.SaveAsync(e with { Status = status, Message = message ?? e.Message, UpdatedAt = clock.UtcNow }, Actor, ct);
+                changed++;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                errors.Add($"{e.OverrideRef}: {ex.Message}");
+            }
+        }
+        return new ExecutionRunResult(created, changed, errors);
+    }
+
+    async Task<Execution?> DecideAsync(Proposal p, Execution? before, bool enabled, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        Execution With(ExecutionStatus status, string message, string? target = null, string? overrideRef = null, DateTime? expiresAt = null) =>
+            new(p.Id, p.IncidentId, p.Hash, p.ActionId, target ?? before?.Target, overrideRef, status, message, expiresAt, before?.CreatedAt ?? now, now);
+
+        if (p.ActionId != ActionCatalog.RaiseMaxReplicas)
+            return before is null ? With(ExecutionStatus.Unsupported, Unsupported) : null;
+        if (!enabled)
+            return before?.Status == ExecutionStatus.Held ? null : With(ExecutionStatus.Held, "execution is disabled by the kill switch; it will run when it is enabled again");
+        if (Proposal.ComputeHash(p.IncidentId, p.ActionId, p.Parameters) != p.Hash)
+            return With(ExecutionStatus.Failed, "integrity: the stored proposal no longer matches its hash");
+        var approvedAt = p.ClosedAt ?? p.Approvals.LastOrDefault()?.At ?? p.CreatedAt;
+        if (now - approvedAt > options.MaxDelayAfterApproval)
+            return With(ExecutionStatus.Expired,
+                $"approved at {approvedAt:yyyy-MM-dd HH:mm:ss} UTC, more than {options.MaxDelayAfterApproval.TotalMinutes:0.#} minutes ago; approve it again");
+        var (target, error) = capacity.Limits().ResolveRaise(p.Parameters, capacity.Namespaces);
+        if (target is null) return With(ExecutionStatus.Failed, error!);
+        var name = Execution.OverrideName(p.Hash);
+        var expiresAt = now + target.Duration;
+        var o = new CapacityOverride(target.Namespace, name, new OverrideSpec(target.Hpa, target.MaxReplicas, expiresAt, p.Id.ToString(), p.Hash,
+            p.Approvals.Select(a => a.By).ToList(), $"proposal {p.Id} for incident {p.IncidentId}"), null, false, []);
+        if (!await creator.CreateAsync(o, ct))
+        {
+            var existing = await overrides.OverrideAsync(o.Namespace, name, ct);
+            if (existing is not null && existing.Spec.ProposalHash != p.Hash)
+                return With(ExecutionStatus.Failed, $"integrity: {o.Ref} exists but belongs to another proposal");
+            return With(ExecutionStatus.Created, $"override {o.Ref} already existed", target.HpaKey, o.Ref, existing?.Spec.ExpiresAt ?? expiresAt);
+        }
+        return With(ExecutionStatus.Created, $"override {o.Ref} created: maxReplicas {target.MaxReplicas} until {expiresAt:yyyy-MM-dd HH:mm} UTC",
+            target.HpaKey, o.Ref, expiresAt);
+    }
+}
