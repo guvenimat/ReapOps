@@ -1,7 +1,7 @@
 import dagre from '@dagrejs/dagre'
 import type { Topology } from './api'
 
-export const card = { width: 216, height: 92 }
+export const card = { width: 236, height: 100 }
 export const frame = { pad: 28, header: 76, gap: 96 }
 export const unscheduled = '__unscheduled'
 

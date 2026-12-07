@@ -11,7 +11,7 @@ const tone = { cpu: '#2dd4bf', memory: '#818cf8', disk: '#f5a524', rps: '#5b9cf6
 export function Drawer({ title, kicker, onClose, children }: { title: string; kicker: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
-    ref.current?.focus()
+    ref.current?.focus({ preventScroll: true })
     const on = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     addEventListener('keydown', on)
     return () => removeEventListener('keydown', on)
@@ -115,7 +115,8 @@ export function NodeDrawer({ name, topology, incidents, range, onSelect, onClose
           <div className="chips">
             {Object.entries(n.node.conditions).map(([k, v]) => {
               const good = k === 'Ready' ? v === 'True' : v === 'False'
-              return <span key={k} className={`chip ${good ? 'ok' : 'bad'}`} title={`${k}=${v}`}>{good ? '✓' : '✕'} {k}</span>
+              const text = k === 'Ready' ? (good ? 'Ready' : 'Not ready') : good ? `No ${k.replace('Pressure', ' pressure').toLowerCase()}` : k.replace('Pressure', ' pressure')
+              return <span key={k} className={`chip ${good ? 'ok' : 'bad'}`} title={`${k}=${v}`}>{good ? '✓' : '✕'} {text}</span>
             })}
             {n.node.unschedulable && <span className="chip warn">Cordoned</span>}
           </div>
@@ -209,7 +210,7 @@ export function WorkloadDrawer({ id, topology, incidents, range, onSelect, onClo
             <div><span className="big">{w.hpa.min}–{w.hpa.max}</span><span className="muted"> range</span></div>
           </div>
           {w.hpa.override_expires_at && (
-            <p className="callout accent">Capacity override active: ceiling raised from {w.hpa.original_max ?? '?'} to {w.hpa.max}, {remaining(w.hpa.override_expires_at, now)}.</p>
+            <p className="callout accent">Capacity override active: ceiling raised {w.hpa.original_max != null ? `from ${w.hpa.original_max} ` : ''}to {w.hpa.max}, {remaining(w.hpa.override_expires_at, now)}.</p>
           )}
         </Section>
       )}
@@ -272,7 +273,7 @@ export function SloRow({ s }: { s: { slo: string; service: string; objective: nu
       <div className="slo-head"><strong>{s.slo}</strong><span className="muted small">objective {(s.objective * 100).toFixed(1)}%</span></div>
       <div className="bar-track"><span className="bar-fill" style={{ width: `${Math.max(0, Math.min(1, b ?? 0)) * 100}%` }} /></div>
       <div className="slo-foot">
-        <span>{b == null ? 'budget unknown' : b < 0 ? 'budget exhausted' : `${(b * 100).toFixed(0)}% budget left (30 d)`}</span>
+        <span>{b == null ? 'no traffic data in 30 d' : b < 0 ? 'budget exhausted' : `${(b * 100).toFixed(0)}% budget left (30 d)`}</span>
         <span className="muted">burn 1 h {s.burn1h == null ? '–' : `${s.burn1h.toFixed(1)}x`}</span>
       </div>
     </div>

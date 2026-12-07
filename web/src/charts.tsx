@@ -18,6 +18,17 @@ export function formatValue(unit: string | null | undefined, v: number | null | 
   }
 }
 
+export function formatTick(unit: string | null | undefined, v: number): string {
+  switch (unit) {
+    case '%': return `${Number(v.toFixed(v < 10 ? 1 : 0))}%`
+    case 'ratio': return `${Number((v * 100).toFixed(v < 0.1 ? 2 : 1))}%`
+    case 'bytes': return formatBytes(v)
+    case 'ms': return formatMs(v)
+    case 'cores': return v < 1 ? `${Number((v * 1000).toPrecision(3))}m` : `${Number(v.toPrecision(3))}`
+    default: return `${Number(v.toPrecision(3))}`
+  }
+}
+
 export type Aligned = { x: number[]; ys: (number | null)[][]; labels: string[] }
 
 export function align(series: MetricSeries[]): Aligned {
@@ -130,7 +141,7 @@ export function TimeChart({ series, unit, markers, height = 240, label }: { seri
         ctx.lineTo(x, top + h)
         ctx.stroke()
         ctx.setLineDash([])
-        const y = top + (12 + (lane % 3) * 14) * devicePixelRatio
+        const y = top + (12 + (lane % 4) * 15) * devicePixelRatio
         ctx.fillText(m.label, x + 4 * devicePixelRatio, y)
         lane++
       }
@@ -142,7 +153,7 @@ export function TimeChart({ series, unit, markers, height = 240, label }: { seri
       scales: { x: { time: true } },
       axes: [
         { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid } },
-        { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: 64, values: (_u, vals) => vals.map((v) => formatValue(unit, v)) },
+        { stroke: muted, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid }, size: 72, label: unit && unit !== '%' && unit !== 'ratio' ? unit : undefined, labelSize: 18, values: (_u, vals) => vals.map((v) => formatTick(unit, v)) },
       ],
       series: [{}, ...aligned.labels.map((l, i) => ({
         label: l, stroke: palette[i % palette.length], width: 2, fill: i === 0 ? `${palette[0]}18` : undefined, points: { show: false },

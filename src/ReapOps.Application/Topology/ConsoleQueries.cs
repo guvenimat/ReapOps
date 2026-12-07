@@ -102,6 +102,25 @@ public sealed partial class ConsoleQueries(IMetricsReader metrics, IRolloutReade
                 series = [];
             }
         }
+        var title = main?.Title ?? "No chart for this kind of incident";
+        var unit = main?.Unit;
+        if (series.Count == 0 && service is { Namespace: { Length: > 0 } wns, Workload: { Length: > 0 } wl } && DnsName().IsMatch(wns) && DnsName().IsMatch(wl))
+        {
+            try
+            {
+                series = await metrics.RangeAsync(
+                    $"sum(rate(container_cpu_usage_seconds_total{{namespace=\"{wns}\",pod=~\"{wl}-.*\",container!=\"\"}}[5m]))", start, end, step, ct);
+                if (series.Count > 0)
+                {
+                    title = $"{title}: no data, showing {wl} CPU instead";
+                    unit = "cores";
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+            {
+                series = [];
+            }
+        }
         var deploys = new List<DeployMark>();
         if (service is { Namespace: { Length: > 0 } ns })
         {
@@ -114,7 +133,7 @@ public sealed partial class ConsoleQueries(IMetricsReader metrics, IRolloutReade
                 deploys = [];
             }
         }
-        return new IncidentChart(main?.Title ?? "No chart for this kind of incident", main?.Unit, start, end, (int)step.TotalSeconds, series, deploys);
+        return new IncidentChart(title, unit, start, end, (int)step.TotalSeconds, series, deploys);
     }
 
     public sealed record MainSeries(string Title, string? Unit, string Query, IReadOnlyList<string>? Keys);

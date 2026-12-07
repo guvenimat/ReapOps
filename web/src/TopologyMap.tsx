@@ -1,6 +1,6 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BaseEdge, Background, BackgroundVariant, Controls, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, getBezierPath,
+  BaseEdge, Background, BackgroundVariant, Controls, EdgeLabelRenderer, Handle, MarkerType, Position, ReactFlow, getBezierPath, useReactFlow,
   type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -63,7 +63,7 @@ const ServerNode = memo(function ServerNode({ data }: NodeProps<Node<ServerData>
 function hpaText(w: TopoWorkload, now: number) {
   const h = w.hpa
   if (!h) return null
-  if (h.override_expires_at) return { text: `↑${h.max} · ${remaining(h.override_expires_at, now)}`, title: `Override raises the ceiling from ${h.original_max ?? '?'} to ${h.max}`, raised: true }
+  if (h.override_expires_at) return { text: `↑${h.max} · ${remaining(h.override_expires_at, now)}`, title: `Override raises the ceiling${h.original_max != null ? ` from ${h.original_max}` : ''} to ${h.max}`, raised: true }
   return { text: `${h.current}/${h.max}`, title: `Autoscaler: ${h.current} replicas, range ${h.min} to ${h.max}`, raised: false, atMax: h.current >= h.max }
 }
 
@@ -121,6 +121,23 @@ const TrafficEdge = memo(function TrafficEdge(props: EdgeProps<Edge<TrafficData>
   )
 })
 
+function FitOnResize({ container, moved }: { container: React.RefObject<HTMLDivElement | null>; moved: React.RefObject<boolean> }) {
+  const flow = useReactFlow()
+  useEffect(() => {
+    const el = container.current
+    if (!el) return
+    let last = el.clientWidth
+    const ro = new ResizeObserver(() => {
+      if (Math.abs(el.clientWidth - last) < 4) return
+      last = el.clientWidth
+      if (!moved.current) requestAnimationFrame(() => flow.fitView({ padding: 0.06, maxZoom: 1, duration: 200 }))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [flow])
+  return null
+}
+
 const nodeTypes = { server: ServerNode, workload: WorkloadNode }
 const edgeTypes = { traffic: TrafficEdge }
 
@@ -130,6 +147,8 @@ export default function TopologyMap({ topology, filters, selection, onSelect, no
   topology: Topology; filters: Filters; selection: string | null; onSelect: Select; now: number
 }) {
   const [hovered, setHovered] = useState<string | null>(null)
+  const container = useRef<HTMLDivElement>(null)
+  const moved = useRef(false)
   const frames = useMemo(() => layout(topology), [topology])
   const nodeNames = useMemo(() => new Set(topology.nodes.map((n) => n.name)), [topology])
 
@@ -144,13 +163,14 @@ export default function TopologyMap({ topology, filters, selection, onSelect, no
       const anyChild = f.members.some((m) => matches.has(m.id))
       nodes.push({
         id: `frame:${f.id}`, type: 'server', position: { x: f.x, y: f.y }, draggable: false, selectable: false,
-        style: { width: f.width, height: f.height }, zIndex: 0,
+        width: f.width, height: f.height, style: { width: f.width, height: f.height }, zIndex: 0,
         data: { node: n, dim: !nodeMatches && !anyChild, selected: selection === `node:${f.id}`, onSelect, width: f.width, height: f.height } satisfies ServerData,
       })
       for (const p of f.members) {
         if (!visible.has(p.id)) continue
         nodes.push({
-          id: p.id, type: 'workload', parentId: `frame:${f.id}`, position: { x: p.x, y: p.y }, draggable: false, selectable: false, zIndex: 2,
+          id: p.id, type: 'workload', position: { x: f.x + p.x, y: f.y + p.y }, width: card.width, height: card.height,
+          draggable: false, selectable: false, zIndex: 10,
           data: { w: byId.get(p.id)!, dim: !matches.has(p.id), selected: selection === `workload:${p.id}`, onSelect, now } satisfies WorkloadData,
         })
       }
@@ -167,15 +187,17 @@ export default function TopologyMap({ topology, filters, selection, onSelect, no
   }, [frames, topology, filters, selection, hovered, onSelect, now])
 
   return (
-    <div className="map-canvas" data-testid="topology-map">
+    <div className="map-canvas" data-testid="topology-map" ref={container}>
       <ReactFlow
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-        fitView fitViewOptions={{ padding: 0.12 }} minZoom={0.2} maxZoom={2}
+        fitView fitViewOptions={{ padding: 0.06, maxZoom: 1 }} minZoom={0.2} maxZoom={2}
         nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} elementsSelectable={false}
         onEdgeClick={(_, e) => onSelect(`edge:${e.id}`)}
         onEdgeMouseEnter={(_, e) => setHovered(e.id)} onEdgeMouseLeave={() => setHovered(null)}
+        onMoveStart={(event) => { if (event) moved.current = true }}
         proOptions={{ hideAttribution: true }} forceColorMode="dark"
       >
+        <FitOnResize container={container} moved={moved} />
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#2a3242" />
         <Controls showInteractive={false} position="bottom-right" />
       </ReactFlow>
