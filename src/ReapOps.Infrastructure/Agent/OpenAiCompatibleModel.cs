@@ -190,8 +190,9 @@ public sealed class OpenAiCompatibleModel : IDiagnosisModel, IDisposable
         var input = usage?["prompt_tokens"]?.GetValue<int>() ?? 0;
         var total = usage?["total_tokens"]?.GetValue<int>() ?? 0;
         var output = Math.Max(usage?["completion_tokens"]?.GetValue<int>() ?? 0, total - input);
+        var cached = usage?["prompt_cache_hit_tokens"]?.GetValue<int>() ?? usage?["prompt_tokens_details"]?["cached_tokens"]?.GetValue<int>() ?? 0;
         var finish = choice?["finish_reason"]?.GetValue<string>();
-        if (finish == "content_filter") return new ModelReply([], null, "content_filter", input, output);
+        if (finish == "content_filter") return new ModelReply([], null, "content_filter", input, output, cached);
 
         var calls = new List<ToolCall>();
         DiagnosisDraft? final = null;
@@ -212,7 +213,7 @@ public sealed class OpenAiCompatibleModel : IDiagnosisModel, IDisposable
                 calls.Add(new ToolCall(id, name, Flatten(args), tc?["extra_content"]?.ToJsonString()));
             }
         }
-        return new ModelReply(final is null ? calls : [], final, null, input, output);
+        return new ModelReply(final is null ? calls : [], final, null, input, output, cached);
     }
 
     static Dictionary<string, string> Flatten(string json)

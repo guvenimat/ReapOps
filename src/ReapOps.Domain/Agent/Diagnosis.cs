@@ -15,9 +15,12 @@ public sealed record ProposedOption(string ActionId, IReadOnlyDictionary<string,
 public sealed record DiagnosisDraft(string Summary, string RootCause, Confidence Confidence, IReadOnlyList<Claim> Evidence,
     IReadOnlyList<RejectedHypothesis> Alternatives, IReadOnlyList<ProposedOption> Options);
 
+public sealed record ToolTrace(string CallId, string Tool, IReadOnlyDictionary<string, string> Arguments, string Output, bool IsError);
+
 public sealed record Diagnosis(Guid Id, Guid IncidentId, DiagnosisStatus Status, AgentMode Mode, string Model, string PromptVersion, string Summary,
     string RootCause, Confidence Confidence, IReadOnlyList<Claim> Evidence, IReadOnlyList<RejectedHypothesis> Alternatives,
-    IReadOnlyList<ProposedOption> Options, IReadOnlyList<string> Notes, int ToolCalls, int InputTokens, int OutputTokens, DateTime CreatedAt);
+    IReadOnlyList<ProposedOption> Options, IReadOnlyList<string> Notes, int ToolCalls, int InputTokens, int OutputTokens, DateTime CreatedAt,
+    IReadOnlyList<ToolTrace>? Trace = null, int CachedInputTokens = 0);
 
 public static class DiagnosisPolicy
 {

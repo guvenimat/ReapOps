@@ -112,3 +112,8 @@ code.query { display: block; margin-top: 4px; white-space: pre-wrap; word-break:
 .conf.high { color: var(--ok); }
 .conf.medium { color: var(--warning); }
 .conf.low { color: var(--critical); }
+.diagnosis .trace { margin-top: 12px; font-size: 12px; }
+.diagnosis .trace summary { cursor: pointer; color: var(--muted); }
+.diagnosis .trace li { margin: 6px 0; }
+.diagnosis .trace li.error strong { color: var(--critical); }
+.diagnosis .trace pre { margin: 2px 0 0; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; background: rgba(127, 127, 127, 0.08); border-radius: 4px; }

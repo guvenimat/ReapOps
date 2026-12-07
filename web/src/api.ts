@@ -14,6 +14,8 @@ export type Diagnosis = {
   alternatives: { hypothesis: string; why: string }[]
   options: { action_id: string; parameters: Record<string, string>; rationale: string }[]
   notes: string[]; tool_calls: number; input_tokens: number; output_tokens: number; created_at: string
+  cached_input_tokens: number
+  trace: { call_id: string; tool: string; arguments: Record<string, string>; output: string; is_error: boolean }[] | null
 }
 export type IncidentDetail = {
   summary: IncidentSummary; evidence: Evidence[]; acknowledged_by: string | null; acknowledged_at: string | null
