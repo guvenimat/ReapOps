@@ -18,7 +18,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
 | 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `high` effort); prompt 2026-11-06.4 scores 4/4 on the evaluation set |
-| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | planned |
+| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: proposals and approvals, no execution yet |
 | 5. Code fixes: pull requests, canary deploys, rollback | planned |
 
 ## What works today
@@ -36,7 +36,18 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 - **Notifications.** Email on open, escalation and resolution, held during maintenance windows and capped at 20 per hour
   (resolutions always go out). Every decision is on the incident's timeline.
 - **Console.** Incident list and detail with the evidence, the exact PromQL behind each number, and the timeline; operators can
-  acknowledge or resolve. Sign-in is a console password with an HMAC-signed, HttpOnly, SameSite=Strict session cookie.
+  acknowledge or resolve. Sign-in uses named operator accounts (or, without them, one shared password) and an HMAC-signed,
+  HttpOnly, SameSite=Strict session cookie.
+- **Proposals and approvals.** An operator turns a diagnosis option (or any catalog action) into a proposal and can edit its
+  parameters first; the agent never creates proposals. A proposal is bound to a SHA-256 hash of the incident, action and sorted
+  parameters (including `commit_sha` and `image_digest` when present); approving or rejecting posts the hash the operator saw, so
+  a changed proposal cannot be approved by mistake. One approval by default; the number per risk level and the expiry per action
+  (30 minutes, 24 hours for `code_fix`) are configuration. Proposals expire when nobody decides in time or when the incident
+  resolves. The email about a new proposal links to the incident page only, never to an approve URL. Nothing is executed yet.
+- **Audit log and kill switch.** Proposal creation, approvals, rejections, expiries, acknowledge, resolve and kill switch changes
+  are written to an append-only `audit_log` table (who, when, reason, proposal hash) and shown on the console's audit page. The
+  kill switch (`execution_enabled`, on by default) can be flipped from the console header with a reason; the executor of the
+  next milestone will check it before every change.
 
 ![Incident detail with evidence and timeline](docs/images/console-incident.png)
 
@@ -89,11 +100,11 @@ Clean Architecture ([ADR 0008](docs/adr/0008-clean-architecture.md)), enforced b
 
 | Project | Contains |
 |---|---|
-| `ReapOps.Domain` | `Incident` aggregate and its state machine, `Slo` and `BurnRatePolicy`, `WorkloadRules`, `NoisePolicy`, `AnomalyDetector`, `ActionCatalog`, `DiagnosisPolicy`, `Redactor`; no packages |
-| `ReapOps.Application` | Use cases (`DetectIncidents`, `DiagnoseIncident`, `AcknowledgeIncident`, `ResolveIncident`), the agent tools and evaluation, queries, and ports: `IMetricsReader`, `IClusterReader`, `IIncidentReader`, `IIncidentStore`, `IDiagnosisModel`, `IDiagnosisReader`, `IDiagnosisStore`, `INotifier`, `IClock` |
+| `ReapOps.Domain` | `Incident` aggregate and its state machine, `Slo` and `BurnRatePolicy`, `WorkloadRules`, `NoisePolicy`, `AnomalyDetector`, `ActionCatalog`, `DiagnosisPolicy`, `Redactor`, `Proposal` and `ApprovalPolicy`; no packages |
+| `ReapOps.Application` | Use cases (`DetectIncidents`, `DiagnoseIncident`, `AcknowledgeIncident`, `ResolveIncident`, `CreateProposal`, `ApproveProposal`, `RejectProposal`, `ExpireProposals`, `SetKillSwitch`), the agent tools and evaluation, queries, and ports: `IMetricsReader`, `IClusterReader`, `IIncidentReader`, `IIncidentStore`, `IDiagnosisModel`, `IDiagnosisReader`, `IDiagnosisStore`, `INotifier`, `IClock` |
 | `ReapOps.Infrastructure` | Adapters: Prometheus and Kubernetes API (plain `HttpClient`, Native AOT friendly), PostgreSQL with Dapper.AOT, SMTP, the OpenAI-compatible model client |
-| `ReapOps.Worker` | Detection and diagnosis loops, migrations, and the `eval` command |
-| `ReapOps.Api` | Console API and the React console (`web/`) as static files |
+| `ReapOps.Worker` | Detection, diagnosis and proposal expiry loops, migrations, and the `eval` command |
+| `ReapOps.Api` | Console API, the React console (`web/`) as static files, and the `hash-password` command |
 
 Both hosts are published with Native AOT. Read and write ports are separate interfaces; the detection namespace cannot reference adapters.
 
@@ -109,6 +120,21 @@ cd deploy
 
 The console is at http://ops.localhost:8080; the password is `CONSOLE_PASSWORD` in `deploy/.env`. What to watch is configuration
 only (`monitoring` in `deploy/chart/reapops/values.yaml`): service names, namespaces and SLO queries.
+
+### Operator accounts
+
+With only the shared password anyone can sign in under any name, so it cannot back a rule like "two different people must
+approve". Named accounts fix that; when at least one is configured, only those accounts can sign in and the shared password is
+refused. A proposal that needs more than one approval cannot be approved with the shared login, and the API says so.
+
+```powershell
+"a long password for ayse" | dotnet run --project src/ReapOps.Api --no-launch-profile -- hash-password
+```
+
+The command prints a PBKDF2-SHA256 hash (`pbkdf2-sha256$iterations$salt$hash`). Put it in `deploy/.env` as
+`CONSOLE_OPERATOR_HASH_AYSE=...` (the name upper-cased, other characters replaced by `_`) and list the names in the chart:
+`operators: [ayse, bora]`. Outside Kubernetes the settings are `Console:Operators:N:Name` and `Console:Operators:N:PasswordHash`.
+Approval rules are in `approvals` in `values.yaml`, for example `required: { high: 2 }`.
 
 ## License
 

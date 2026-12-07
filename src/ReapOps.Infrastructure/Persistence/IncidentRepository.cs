@@ -100,6 +100,8 @@ public sealed class IncidentRepository(NpgsqlDataSource db) : IIncidentReader, I
         foreach (var e in i.DomainEvents)
             await conn.ExecuteAsync("INSERT INTO incident_events (incident_id, kind, detail, at) VALUES (@IncidentId, @Kind, @Detail, @At)",
                 Describe(i.Id, e), tx);
+        foreach (var audit in i.DomainEvents.Select(e => Audit(i.Id, e)).OfType<AuditRecord>())
+            await AuditLog.AppendAsync(conn, tx, audit);
         await tx.CommitAsync(ct);
     }
 
@@ -123,6 +125,14 @@ public sealed class IncidentRepository(NpgsqlDataSource db) : IIncidentReader, I
         IncidentAcknowledged a => new EventRecord(id, "acknowledged", $"Acknowledged by {a.By}", a.OccurredAt),
         IncidentResolved r => new EventRecord(id, "resolved", $"Resolved: {r.Reason}", r.OccurredAt),
         _ => new EventRecord(id, "event", e.GetType().Name, e.OccurredAt),
+    };
+
+    public static AuditRecord? Audit(Guid id, IDomainEvent e) => e switch
+    {
+        IncidentAcknowledged a => new AuditRecord(a.OccurredAt, a.By, "incident.acknowledged", "incident", id.ToString(), null, null, AuditLog.Details([])),
+        IncidentResolved r => new AuditRecord(r.OccurredAt, r.By ?? AuditLog.System, "incident.resolved", "incident", id.ToString(), null, r.Reason,
+            AuditLog.Details([])),
+        _ => null,
     };
 
     static Incident Restore(IncidentRecord r) => Incident.Restore(r.Id, Fingerprint.Parse(r.Fingerprint), r.Title, ParseSeverity(r.Severity),

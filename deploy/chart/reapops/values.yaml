@@ -20,6 +20,14 @@ agent:
   model: deepseek-flash
   effort: high
 
+operators: []
+
+approvals:
+  defaultExpiryMinutes: 30
+  required: {}
+  expiryMinutes:
+    code_fix: 1440
+
 watchNamespaces:
   - reapseek
 

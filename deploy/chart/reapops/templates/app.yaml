@@ -153,6 +153,36 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secretName }}
                   key: CONSOLE_SIGNING_KEY
+            {{- range $i, $name := .Values.operators }}
+            - name: Console__Operators__{{ $i }}__Name
+              value: {{ $name | quote }}
+            - name: Console__Operators__{{ $i }}__PasswordHash
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secretName }}
+                  key: CONSOLE_OPERATOR_HASH_{{ regexReplaceAll "[^A-Za-z0-9]" $name "_" | upper }}
+                  optional: true
+            {{- end }}
+            - name: Approvals__ConsoleUrl
+              value: {{ printf "http://%s:%v" .Values.host .Values.publicPort | quote }}
+            - name: Approvals__DefaultExpiryMinutes
+              value: {{ .Values.approvals.defaultExpiryMinutes | quote }}
+            {{- range $risk, $count := .Values.approvals.required }}
+            - name: Approvals__Approvals__{{ $risk }}
+              value: {{ $count | quote }}
+            {{- end }}
+            {{- range $action, $minutes := .Values.approvals.expiryMinutes }}
+            - name: Approvals__ExpiryMinutes__{{ $action }}
+              value: {{ $minutes | quote }}
+            {{- end }}
+            - name: Smtp__Host
+              value: {{ .Values.smtp.host }}
+            - name: Smtp__Port
+              value: {{ .Values.smtp.port | quote }}
+            - name: Smtp__From
+              value: {{ .Values.smtp.from }}
+            - name: Notifications__To
+              value: {{ .Values.notifyTo }}
           ports:
             - containerPort: 8080
           livenessProbe:

@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using ReapOps.Application.Approvals;
 using ReapOps.Application.Diagnosis;
 using ReapOps.Application.Ports;
 using ReapOps.Infrastructure.Agent;
@@ -25,6 +27,25 @@ public static class DependencyInjection
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<DiagnosisRepository>();
         services.AddSingleton<IDiagnosisReader>(sp => sp.GetRequiredService<DiagnosisRepository>());
+        services.AddSingleton<ProposalRepository>();
+        services.AddSingleton<IProposalReader>(sp => sp.GetRequiredService<ProposalRepository>());
+        services.AddSingleton<SettingsRepository>();
+        services.AddSingleton<IExecutionGate>(sp => sp.GetRequiredService<SettingsRepository>());
+        services.AddSingleton<IAuditReader>(sp => sp.GetRequiredService<SettingsRepository>());
+        return services;
+    }
+
+    public static IServiceCollection AddReapOpsApprovals(this IServiceCollection services)
+    {
+        services.AddSingleton<IProposalStore>(sp => sp.GetRequiredService<ProposalRepository>());
+        services.AddSingleton<IExecutionGateStore>(sp => sp.GetRequiredService<SettingsRepository>());
+        services.TryAddSingleton<INotifier, EmailNotifier>();
+        services.AddSingleton<CreateProposal>();
+        services.AddSingleton<ApproveProposal>();
+        services.AddSingleton<RejectProposal>();
+        services.AddSingleton<ExpireProposals>();
+        services.AddSingleton<SetKillSwitch>();
+        services.AddSingleton<ApprovalQueries>();
         return services;
     }
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, type Diagnosis, type IncidentDetail, type IncidentSummary, type Status } from './api'
+import { AuditPage, KillSwitchControl, Proposals, type Draft } from './Approvals'
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -49,7 +50,7 @@ function Login({ onDone }: { onDone: (name: string) => void }) {
         <h1><span className="mark" />ReapOps</h1>
         <p className="muted">Operations console</p>
         <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required /></label>
-        <label>Console password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
+        <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" type="submit">Sign in</button>
       </form>
@@ -64,10 +65,12 @@ function Console({ user, onLogout }: { user: string; onLogout: () => void }) {
     <div className="shell">
       <header>
         <a href="#/" className="brand"><span className="mark" />ReapOps</a>
+        <KillSwitchControl />
+        <a href="#/audit">Audit log</a>
         <span className="muted">Signed in as {user}</span>
         <button className="ghost" onClick={onLogout}>Sign out</button>
       </header>
-      <main>{id ? <Detail id={id} /> : <List />}</main>
+      <main>{id ? <Detail id={id} /> : hash === '#/audit' ? <AuditPage /> : <List />}</main>
     </div>
   )
 }
@@ -138,6 +141,7 @@ function Sev({ s }: { s: IncidentSummary['severity'] }) {
 function Detail({ id }: { id: string }) {
   const [d, setD] = useState<IncidentDetail | null>()
   const [error, setError] = useState<string>()
+  const [draft, setDraft] = useState<Draft | null>(null)
   const load = useCallback(() => api.incident(id).then(setD).catch(() => setD(null)), [id])
   useEffect(() => {
     load()
@@ -197,15 +201,18 @@ function Detail({ id }: { id: string }) {
           </ol>
         </section>
       </div>
-      {d.diagnoses.length > 0 ? d.diagnoses.map((x) => <DiagnosisCard key={x.id} d={x} />) : (
+      <Proposals key={id} incidentId={id} active={status !== 'resolved'} draft={draft} setDraft={setDraft} />
+      {d.diagnoses.length > 0 ? d.diagnoses.map((x) => (
+        <DiagnosisCard key={x.id} d={x} onPropose={status !== 'resolved' ? (o) => setDraft({ diagnosis_id: x.id, action_id: o.action_id, parameters: { ...o.parameters } }) : undefined} />
+      )) : (
         <p className="muted small">No diagnosis yet. The agent diagnoses new and escalated incidents when it is enabled.</p>
       )}
-      <p className="muted small">ReapOps does not change anything in this release; options are suggestions only.</p>
+      <p className="muted small">ReapOps does not execute anything in this release; an approved proposal is recorded and audited only.</p>
     </div>
   )
 }
 
-function DiagnosisCard({ d }: { d: Diagnosis }) {
+function DiagnosisCard({ d, onPropose }: { d: Diagnosis; onPropose?: (o: Diagnosis['options'][number]) => void }) {
   return (
     <section className="card diagnosis" data-testid="diagnosis">
       <div className="row">
@@ -236,6 +243,9 @@ function DiagnosisCard({ d }: { d: Diagnosis }) {
               <li key={n}>
                 <code>{o.action_id}</code>{Object.keys(o.parameters).length > 0 && <span className="muted"> {Object.entries(o.parameters).map(([k, v]) => `${k}=${v}`).join(', ')}</span>}
                 <div>{o.rationale}</div>
+                {onPropose && o.action_id !== 'observe' && (
+                  <button className="ghost small" onClick={() => { onPropose(o); scrollTo({ top: 0, behavior: 'smooth' }) }} data-testid="propose">Propose</button>
+                )}
               </li>
             ))}
           </ol>
