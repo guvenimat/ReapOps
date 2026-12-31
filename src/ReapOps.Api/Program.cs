@@ -3,6 +3,7 @@ using ReapOps.Api;
 using ReapOps.Application.Approvals;
 using ReapOps.Application.Capacity;
 using ReapOps.Application.Detection;
+using ReapOps.Application.GitOps;
 using ReapOps.Application.Incidents;
 using ReapOps.Infrastructure;
 
@@ -44,6 +45,9 @@ builder.Configuration.AddJsonFile("capacity.json", optional: true);
 var capacity = new CapacityOptions();
 builder.Configuration.GetSection("Capacity").Bind(capacity);
 builder.Services.AddSingleton(capacity);
+var gitOps = new GitOpsOptions();
+builder.Configuration.GetSection("GitOps").Bind(gitOps);
+builder.Services.AddSingleton(gitOps);
 var approvals = new ApprovalOptions();
 builder.Configuration.GetSection("Approvals").Bind(approvals);
 builder.Services.AddSingleton(approvals);

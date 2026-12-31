@@ -105,6 +105,8 @@ public sealed record Execution(Guid ProposalId, Guid IncidentId, string Proposal
 {
     public bool IsTerminal => Status is ExecutionStatus.Expired or ExecutionStatus.Rejected or ExecutionStatus.Failed or ExecutionStatus.Unsupported;
 
+    public string? PullRequestUrl { get; init; }
+
     public ExecutionVerification? Verification { get; init; }
 
     public static string OverrideName(string proposalHash) => $"p-{proposalHash[..12]}";

@@ -4,11 +4,13 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using ReapOps.Application.Approvals;
 using ReapOps.Application.Capacity;
 using ReapOps.Application.Diagnosis;
+using ReapOps.Application.GitOps;
 using ReapOps.Application.Nodes;
 using ReapOps.Application.Topology;
 using ReapOps.Application.Ports;
 using ReapOps.Infrastructure.Agent;
 using ReapOps.Infrastructure.Capacity;
+using ReapOps.Infrastructure.GitOps;
 using ReapOps.Infrastructure.Notifications;
 using ReapOps.Infrastructure.Persistence;
 using ReapOps.Infrastructure.Signals;
@@ -63,6 +65,10 @@ public static class DependencyInjection
         services.AddReapOpsCapacityReads();
         services.AddSingleton<ICapacityOverrideCreator>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
         services.AddSingleton<IExecutionStore>(sp => sp.GetRequiredService<ExecutionRepository>());
+        services.AddSingleton<IGitOpsRepository>(sp => new GitHubRepository(sp.GetRequiredService<IConfiguration>()["GitOps:Token"],
+            sp.GetRequiredService<GitOpsOptions>(), new HttpClientHandler()));
+        services.AddSingleton<IWorkloadLimitsReader>(sp => sp.GetRequiredService<KubernetesReader>());
+        services.AddSingleton<PullRequestExecutor>();
         services.AddSingleton<ExecuteApprovedProposals>();
         services.AddSingleton<VerifyExecutions>();
         return services;

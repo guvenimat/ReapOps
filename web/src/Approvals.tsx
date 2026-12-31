@@ -83,7 +83,7 @@ export function Proposals({ incidentId, active, draft, setDraft }: { incidentId:
       </div>
       {draft && <ProposeForm key={JSON.stringify(draft)} incidentId={incidentId} draft={draft} actions={actions} onDone={() => { setDraft(null); load() }} onCancel={() => setDraft(null)} />}
       {items === undefined ? <p className="muted small">Loading…</p> : items.length === 0 ? (
-        <p className="muted small">No proposals. Nothing is changed without one; only approved capacity raises are executed.</p>
+        <p className="muted small">No proposals. Nothing is changed without one; approved capacity raises are executed, and approved limit raises become a pull request for you to merge.</p>
       ) : items.map((p) => <ProposalCard key={p.id} p={p} onChange={load}
         onEnd={active && !draft ? (override) => setDraft({ diagnosis_id: null, action_id: 'end_capacity_override', parameters: { override } }) : undefined} />)}
     </section>
@@ -196,6 +196,7 @@ function ProposalCard({ p, onChange, onEnd }: { p: Proposal; onChange: () => voi
           <span className={`status ${executionClass[p.execution.status]}`}>execution {p.execution.status}</span>
           {p.execution.status === 'applied' && p.execution.expires_at && <span className="muted"> until {time(p.execution.expires_at)} ({countdown(p.execution.expires_at, now)})</span>}
           {p.execution.message && <span className="muted"> · {p.execution.message}</span>}
+          {p.execution.pull_request_url?.startsWith('https://') && <> · <a href={p.execution.pull_request_url} target="_blank" rel="noreferrer">View pull request</a></>}
         </p>
       )}
       {p.execution?.verification && <VerificationRow v={p.execution.verification} now={now} />}
