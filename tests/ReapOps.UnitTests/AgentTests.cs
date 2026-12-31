@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using NetArchTest.Rules;
 using ReapOps.Application.Diagnosis;
 using ReapOps.Application.Ports;
@@ -16,6 +18,8 @@ public class RedactorTests
     [InlineData("key sk_test_abcdefghijkl used", "[redacted key]")]
     [InlineData("mail ayse@example.com failed", "[redacted email]")]
     [InlineData("call +90 100 000 00 01 now", "[redacted phone]")]
+    [InlineData("since 2026-12-31 11:17:32Z call 0100 000 00 01", "since 2026-12-31 11:17:32Z call [redacted phone]")]
+    [InlineData("on 2026-12-31, call 2010-10-10 000 01", "on 2026-12-31, call [redacted phone]")]
     [InlineData("card 4242 4242 4242 4242", "[redacted card]")]
     public void Secrets_and_personal_data_are_masked(string input, string expected)
     {
@@ -208,6 +212,69 @@ public class DiagnoseIncidentTests
     {
         var reply = ReapOps.Infrastructure.Agent.OpenAiCompatibleModel.ParseReply($$"""{"choices":[{"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{{usage}}}""");
         Assert.Equal((1000, 800, 50), (reply.InputTokens, reply.CachedInputTokens, reply.OutputTokens));
+    }
+
+    sealed class CapturingHandler : HttpMessageHandler
+    {
+        public readonly List<HttpRequestMessage> Requests = [];
+        public int Truncated;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            var body = Requests.Count <= Truncated
+                ? """{"choices":[{"message":{"tool_calls":[{"id":"c1","function":{"name":"submit_diagnosis","arguments":"{\"summary\":\"cut"}}]}}]}"""
+                : """{"choices":[{"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""";
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(body) });
+        }
+    }
+
+    [Theory]
+    [InlineData("x-session")]
+    [InlineData(null)]
+    public async Task The_adapter_names_itself_and_sends_the_session_only_when_configured(string? header)
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Llm:ApiKey"] = "test", ["Llm:BaseUrl"] = "https://llm.example/v1", ["Llm:SessionHeader"] = header,
+        }).Build();
+        var handler = new CapturingHandler();
+        using var model = new OpenAiCompatibleModel(cfg, NullLogger<OpenAiCompatibleModel>.Instance, handler);
+        var session = Guid.NewGuid();
+        await model.NextAsync(new ModelRequest(session, "system", [], [], []), CancellationToken.None);
+        await model.NextAsync(new ModelRequest(session, "system", [], [], []), CancellationToken.None);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.All(handler.Requests, r =>
+        {
+            Assert.Equal("ReapOps/0.1", r.Headers.UserAgent.ToString());
+            Assert.Equal("https://llm.example/v1/chat/completions", r.RequestUri!.ToString());
+            Assert.Equal(header is null ? null : session.ToString(), r.Headers.TryGetValues("x-session", out var v) ? v.Single() : null);
+        });
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public async Task A_truncated_reply_is_asked_for_once_more(int truncated, bool fails)
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Llm:ApiKey"] = "test", ["Llm:BaseUrl"] = "https://llm.example/v1" }).Build();
+        var handler = new CapturingHandler { Truncated = truncated };
+        using var model = new OpenAiCompatibleModel(cfg, NullLogger<OpenAiCompatibleModel>.Instance, handler);
+        var next = () => model.NextAsync(new ModelRequest(Guid.NewGuid(), "system", [], [], []), CancellationToken.None);
+        if (fails) await Assert.ThrowsAsync<InvalidOperationException>(next);
+        else await next();
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Every_model_call_of_a_diagnosis_shares_one_session()
+    {
+        var sessions = new List<Guid>();
+        var model = new ScriptedModel(r => { sessions.Add(r.SessionId); return Call("c1", "logs", "x"); }, r => { sessions.Add(r.SessionId); return Final(Confidence.High); });
+        await Agent(model, new Store(), new StaticTool("logs", "ok")).RunAsync(Incident, CancellationToken.None);
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(sessions[0], sessions[1]);
+        Assert.NotEqual(Guid.Empty, sessions[0]);
     }
 
     [Fact]

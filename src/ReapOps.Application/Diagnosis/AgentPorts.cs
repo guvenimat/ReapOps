@@ -17,7 +17,8 @@ public sealed record AgentTurn(string Role, string? Text, IReadOnlyList<ToolCall
     public static AgentTurn ToolResults(IReadOnlyList<ToolOutcome> results) => new("user", null, [], results);
 }
 
-public sealed record ModelRequest(string System, IReadOnlyList<AgentTurn> Transcript, IReadOnlyList<ToolSpec> Tools, IReadOnlyList<CatalogAction> Actions);
+public sealed record ModelRequest(Guid SessionId, string System, IReadOnlyList<AgentTurn> Transcript, IReadOnlyList<ToolSpec> Tools,
+    IReadOnlyList<CatalogAction> Actions);
 
 public sealed record ModelReply(IReadOnlyList<ToolCall> Calls, DiagnosisDraft? Final, string? Refusal, int InputTokens, int OutputTokens,
     int CachedInputTokens = 0);

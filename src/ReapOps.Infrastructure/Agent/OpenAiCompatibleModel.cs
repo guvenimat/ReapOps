@@ -18,16 +18,19 @@ public sealed class OpenAiCompatibleModel : IDiagnosisModel, IDisposable
     readonly HttpClient _http;
     readonly string _model;
     readonly string? _effort;
+    readonly string? _sessionHeader;
     readonly ILogger<OpenAiCompatibleModel> _log;
 
-    public OpenAiCompatibleModel(IConfiguration cfg, ILogger<OpenAiCompatibleModel> log)
+    public OpenAiCompatibleModel(IConfiguration cfg, ILogger<OpenAiCompatibleModel> log, HttpMessageHandler? handler = null)
     {
         _log = log;
         _model = cfg["Llm:Model"] ?? "gemini-3.5-flash";
         _effort = string.IsNullOrWhiteSpace(cfg["Llm:Effort"]) ? null : cfg["Llm:Effort"];
+        _sessionHeader = string.IsNullOrWhiteSpace(cfg["Llm:SessionHeader"]) ? null : cfg["Llm:SessionHeader"]!.Trim();
         var baseUrl = cfg["Llm:BaseUrl"]!.TrimEnd('/') + "/";
-        _http = new HttpClient { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(int.TryParse(cfg["Llm:TimeoutSeconds"], out var s) ? s : 120) };
+        _http = new HttpClient(handler ?? new HttpClientHandler()) { BaseAddress = new Uri(baseUrl), Timeout = TimeSpan.FromSeconds(int.TryParse(cfg["Llm:TimeoutSeconds"], out var s) ? s : 120) };
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", cfg["Llm:ApiKey"]);
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("ReapOps/0.1");
         Name = _effort is null ? $"{_model} ({_http.BaseAddress.Host})" : $"{_model} {_effort} ({_http.BaseAddress.Host})";
     }
 
@@ -39,12 +42,27 @@ public sealed class OpenAiCompatibleModel : IDiagnosisModel, IDisposable
     public async Task<ModelReply> NextAsync(ModelRequest request, CancellationToken ct)
     {
         var body = BuildRequest(_model, request, _effort).ToJsonString();
+        var malformed = false;
         for (var attempt = 1; ; attempt++)
         {
-            using var content = new StringContent(body, Encoding.UTF8, "application/json");
-            using var res = await _http.PostAsync("chat/completions", content, ct);
+            using var message = new HttpRequestMessage(HttpMethod.Post, "chat/completions") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            if (_sessionHeader is not null) message.Headers.Add(_sessionHeader, request.SessionId.ToString());
+            using var res = await _http.SendAsync(message, ct);
             var text = await res.Content.ReadAsStringAsync(ct);
-            if (res.IsSuccessStatusCode) return ParseReply(text);
+            if (res.IsSuccessStatusCode)
+            {
+                try
+                {
+                    return ParseReply(text);
+                }
+                catch (JsonException ex)
+                {
+                    if (malformed) throw new InvalidOperationException($"Model API returned malformed JSON twice: {ex.Message}", ex);
+                    malformed = true;
+                    _log.LogInformation("Model returned malformed JSON; asking again");
+                    continue;
+                }
+            }
             if (attempt < MaxAttempts && res.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
             {
                 var wait = res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Pow(4, attempt));

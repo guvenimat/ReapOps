@@ -28,7 +28,8 @@ public sealed class DiagnosisLoop(DiagnoseIncident diagnose, IDiagnosisModel mod
                         id, d.Status, d.Confidence, d.ToolCalls, d.InputTokens, d.OutputTokens);
                 }
             }
-            catch (Exception ex) when (ex is NpgsqlException or HttpRequestException or InvalidOperationException)
+            catch (Exception ex) when (ex is NpgsqlException or HttpRequestException or InvalidOperationException
+                || ex is TaskCanceledException && !ct.IsCancellationRequested)
             {
                 log.LogWarning("Diagnosis run failed: {Message}", ex.Message);
             }

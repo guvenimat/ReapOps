@@ -51,6 +51,7 @@ public sealed class DiagnoseIncident(IDiagnosisModel model, IEnumerable<IAgentTo
         var executed = new HashSet<string>();
         var run = new RunState();
         var warned = false;
+        var sessionId = Guid.NewGuid();
 
         for (var step = 0; step < options.MaxSteps; step++)
         {
@@ -61,7 +62,7 @@ public sealed class DiagnoseIncident(IDiagnosisModel model, IEnumerable<IAgentTo
                 warned = true;
                 transcript.Add(AgentTurn.Brief("You have used most of your token budget. Call submit_diagnosis now with what you have; use low confidence if the evidence is incomplete."));
             }
-            var reply = await model.NextAsync(new ModelRequest(SystemPrompt, transcript, toolList.Select(t => t.Spec).ToList(), ActionCatalog.ForAgent), ct);
+            var reply = await model.NextAsync(new ModelRequest(sessionId, SystemPrompt, transcript, toolList.Select(t => t.Spec).ToList(), ActionCatalog.ForAgent), ct);
             run.Input += reply.InputTokens;
             run.Cached += Math.Min(reply.CachedInputTokens, reply.InputTokens);
             run.Output += reply.OutputTokens;

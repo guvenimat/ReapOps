@@ -17,8 +17,9 @@ notifyTo: ops@example.com
 
 agent:
   mode: shadow
-  model: deepseek-flash
+  model: deepseek-v4.1-flash
   effort: low
+  sessionHeader: x-opencode-session
 
 operators: []
 
