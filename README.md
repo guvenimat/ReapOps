@@ -188,7 +188,8 @@ options, root-cause terms and grounding per case; with `--repeat N` every case r
 mean pass rate) and pass^N (cases that passed every run), because a single run of a sampling model is a noisy measurement.
 
 The model sits behind a provider-neutral port ([ADR 0009](docs/adr/0009-provider-neutral-model-port.md)); the first adapter speaks
-the OpenAI-compatible chat completions API, so Gemini, OpenAI, Groq, OpenRouter or a local server are a configuration change.
+the OpenAI-compatible chat completions API, so Gemini, OpenAI, Groq, OpenRouter or a local server are a configuration change. Requests identify themselves as `ReapOps`; for gateways
+that route by conversation, `agent.sessionHeader` names a header that carries one random id per diagnosis.
 
 | Model | Prompt | Passed | Notes |
 |---|---|---|---|

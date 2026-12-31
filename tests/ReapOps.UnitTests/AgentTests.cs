@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using NetArchTest.Rules;
 using ReapOps.Application.Diagnosis;
 using ReapOps.Application.Ports;
@@ -208,6 +210,52 @@ public class DiagnoseIncidentTests
     {
         var reply = ReapOps.Infrastructure.Agent.OpenAiCompatibleModel.ParseReply($$"""{"choices":[{"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{{usage}}}""");
         Assert.Equal((1000, 800, 50), (reply.InputTokens, reply.CachedInputTokens, reply.OutputTokens));
+    }
+
+    sealed class CapturingHandler : HttpMessageHandler
+    {
+        public readonly List<HttpRequestMessage> Requests = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            const string body = """{"choices":[{"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""";
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(body) });
+        }
+    }
+
+    [Theory]
+    [InlineData("x-session")]
+    [InlineData(null)]
+    public async Task The_adapter_names_itself_and_sends_the_session_only_when_configured(string? header)
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Llm:ApiKey"] = "test", ["Llm:BaseUrl"] = "https://llm.example/v1", ["Llm:SessionHeader"] = header,
+        }).Build();
+        var handler = new CapturingHandler();
+        using var model = new OpenAiCompatibleModel(cfg, NullLogger<OpenAiCompatibleModel>.Instance, handler);
+        var session = Guid.NewGuid();
+        await model.NextAsync(new ModelRequest(session, "system", [], [], []), CancellationToken.None);
+        await model.NextAsync(new ModelRequest(session, "system", [], [], []), CancellationToken.None);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.All(handler.Requests, r =>
+        {
+            Assert.Equal("ReapOps/0.1", r.Headers.UserAgent.ToString());
+            Assert.Equal("https://llm.example/v1/chat/completions", r.RequestUri!.ToString());
+            Assert.Equal(header is null ? null : session.ToString(), r.Headers.TryGetValues("x-session", out var v) ? v.Single() : null);
+        });
+    }
+
+    [Fact]
+    public async Task Every_model_call_of_a_diagnosis_shares_one_session()
+    {
+        var sessions = new List<Guid>();
+        var model = new ScriptedModel(r => { sessions.Add(r.SessionId); return Call("c1", "logs", "x"); }, r => { sessions.Add(r.SessionId); return Final(Confidence.High); });
+        await Agent(model, new Store(), new StaticTool("logs", "ok")).RunAsync(Incident, CancellationToken.None);
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(sessions[0], sessions[1]);
+        Assert.NotEqual(Guid.Empty, sessions[0]);
     }
 
     [Fact]

@@ -86,6 +86,10 @@ spec:
             - name: Llm__Effort
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.agent.sessionHeader }}
+            - name: Llm__SessionHeader
+              value: {{ . | quote }}
+            {{- end }}
             - name: GitOps__Token
               valueFrom:
                 secretKeyRef:
