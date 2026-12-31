@@ -80,6 +80,8 @@ spec:
               value: {{ .Values.verification.window | quote }}
             - name: Agent__Mode
               value: {{ .Values.agent.mode }}
+            - name: Agent__PodLogs
+              value: {{ .Values.agent.podLogs | quote }}
             - name: Llm__Model
               value: {{ .Values.agent.model }}
             {{- with .Values.agent.effort }}

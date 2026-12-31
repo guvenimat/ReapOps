@@ -19,7 +19,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 |---|---|
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
-| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.7 passed 19 of 21 evaluation runs |
+| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.8 passed 21 of 24 evaluation runs |
 | 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, approved CPU and memory limit raises open a pull request, and a verifier checks whether the change helped; other pull request actions planned |
 | 5. Code fixes: pull requests, canary deploys, rollback | planned |
 
@@ -147,9 +147,10 @@ Operators can propose it themselves to end an override early. The state is in Po
 
 ## The diagnosis agent
 
-When an incident opens or escalates, the agent gets a brief (the detection evidence) and six read-only tools: `list_metrics`
+When an incident opens or escalates, the agent gets a brief (the detection evidence) and seven read-only tools: `list_metrics`
 (which metrics exist), `query_metrics` (PromQL now or in the past), `workload_status` (autoscalers and pod states of a watched
-namespace), `recent_deploys` (the latest rollouts per deployment from its ReplicaSets: revision, time, images and the image
+namespace), `pod_logs` (the last lines and exit code of the pod that stopped most recently, before and after its restart),
+`recent_deploys` (the latest rollouts per deployment from its ReplicaSets: revision, time, images and the image
 before, ready replicas), `node_status` (per node: conditions, capacity and allocatable, requested resources, usage, kubelet,
 OS and kernel, taints, the watched pods on it and pods still waiting for a node) and `incident_history`. At an autoscaling
 ceiling the prompt makes three checks mandatory: is a dependency down, is the traffic real, and do the nodes have room. It
@@ -158,7 +159,10 @@ hypotheses it ruled out, and at most three options from the action catalog.
 
 Guardrails are code, not prompt text:
 
-- Tool output is redacted (passwords, tokens, keys, emails, phone and card numbers) and wrapped as `<tool_output>` data.
+- Tool output is redacted (passwords, tokens, keys, cookies, credentials in URLs, emails, phone and card numbers, public IPv4
+  addresses) and wrapped as `<tool_output>` data that a log line cannot close.
+- Redaction is pattern matching: names, addresses or free text that an application logs still reach the model provider. Set
+  `agent.podLogs: false` to turn the log tool off; that also removes its `pods/log` permission.
 - `DiagnosisPolicy` drops options outside the catalog or with unknown parameters, drops claims that cite no tool call from the
   run, and lowers confidence when nothing is grounded. A low-confidence diagnosis is escalated rather than presented as an answer.
 - Step and token budgets end a wandering run. The token budget counts billed tokens (cached input is excluded), and at 75% of it
@@ -168,7 +172,7 @@ Guardrails are code, not prompt text:
 - New behaviour starts in **shadow mode**: diagnoses are stored and visible in the console, labelled as not reviewed, and never
   sent in notifications.
 
-The evaluation set in [`eval/cases`](eval/cases) replays recorded tool outputs for seven situations where the obvious answer is
+The evaluation set in [`eval/cases`](eval/cases) replays recorded tool outputs for eight situations where the obvious answer is
 wrong in some of them:
 
 | Case | Situation | Expected first option | Must not propose |
@@ -180,6 +184,7 @@ wrong in some of them:
 | 05 | Database connection pool exhausted: api at its ceiling, latency burning, pool at 100%, DB CPU fine, no rollout | `observe`, `code_fix` or `raise_resources` for postgres | more replicas (more pods mean more connections), rollback, traffic blocks |
 | 06 | Bad rollout 12 minutes ago: 5xx on one route since then, traffic flat, pods healthy | `rollback_deployment` for `api` | more replicas, network blocks |
 | 07 | Api at its ceiling with latency burning, but the node is under MemoryPressure, one api pod evicted and two Pending | any; the root cause must name the node or memory | more replicas |
+| 08 | Worker crash looping after a rollout with the same image; its memory limit is small, but the log names a missing setting | `rollback_deployment` for `worker`, `observe` or `code_fix` | more resources, more replicas, traffic controls |
 
 Recorded outputs can be time-dependent (`min_minutes_ago`), relative to the run (`{ago:12m}`), or require several terms
 (`match: "a&b"`); a rule like `rollback_deployment:api` also checks the workload parameter. The brief alone does not settle any
@@ -202,6 +207,7 @@ that route by conversation, `agent.sessionHeader` names a header that carries on
 | deepseek-flash (V4.1), `high` effort | 2026-11-06.4 | **4/4** | replay answers `minutes_ago` with older values; the prompt makes the two ceiling questions mandatory; about $0.02 per diagnosis |
 | deepseek-flash (V4.1), `max` effort | 2026-11-06.4 | 3/4 | memory leak stopped at the 80k token budget without a diagnosis; more effort did not help |
 | deepseek-v4.1-flash, `low` effort | 2026-12-31.7 | 5/7 in all three runs, 19/21 runs | seven cases, three runs each; no forbidden action in any run; one run proposed a rate limit first for the exhausted database pool, one did not name the memory growth |
+| deepseek-v4.1-flash, `low` effort, `pod_logs` added | 2026-12-31.8 | 5/8 in all three runs, 21/24 runs | the new crash loop case passed all three runs; the other seven are within noise of the previous row; no forbidden action in any run; misses: abuse not named once, memory growth not named once, a rate limit proposed first once for the exhausted pool |
 
 ## Architecture
 

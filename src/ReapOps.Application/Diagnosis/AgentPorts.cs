@@ -49,6 +49,7 @@ public interface IAgentTool
 
 public sealed class AgentOptions
 {
+    public bool PodLogs { get; set; } = true;
     public string Mode { get; set; } = "shadow";
     public int MaxSteps { get; set; } = 10;
     public int MaxTokens { get; set; } = 80_000;

@@ -21,6 +21,11 @@ public class RedactorTests
     [InlineData("since 2026-12-31 11:17:32Z call 0100 000 00 01", "since 2026-12-31 11:17:32Z call [redacted phone]")]
     [InlineData("on 2026-12-31, call 2010-10-10 000 01", "on 2026-12-31, call [redacted phone]")]
     [InlineData("card 4242 4242 4242 4242", "[redacted card]")]
+    [InlineData("connect postgres://app:hunter2@db:5432/shop failed", "connect postgres://[redacted]@db:5432/shop failed")]
+    [InlineData("Set-Cookie: sid=abc; Path=/", "Set-Cookie: [redacted]")]
+    [InlineData("jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln end", "jwt [redacted token] end")]
+    [InlineData("client 203.0.113.9 via 10.42.0.5:8080", "client [redacted ip] via 10.42.0.5:8080")]
+    [InlineData("-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY----- after", "[redacted key] after")]
     public void Secrets_and_personal_data_are_masked(string input, string expected)
     {
         var output = Redactor.Redact(input);

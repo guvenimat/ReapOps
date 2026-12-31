@@ -113,6 +113,8 @@ public static class DependencyInjection
         services.AddSingleton<IAgentTool, QueryMetricsTool>();
         services.AddSingleton<IAgentTool, ListMetricsTool>();
         services.AddSingleton<IAgentTool, WorkloadStatusTool>();
+        services.AddSingleton<IPodLogReader>(sp => sp.GetRequiredService<KubernetesReader>());
+        services.AddSingleton<IAgentTool, PodLogsTool>();
         services.AddSingleton<IAgentTool, RecentDeploysTool>();
         services.AddSingleton<IAgentTool, NodeStatusTool>();
         services.AddSingleton<IAgentTool, IncidentHistoryTool>();

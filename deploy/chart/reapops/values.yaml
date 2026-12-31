@@ -20,6 +20,7 @@ agent:
   model: deepseek-v4.1-flash
   effort: low
   sessionHeader: x-opencode-session
+  podLogs: true
 
 operators: []
 
