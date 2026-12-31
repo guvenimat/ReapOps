@@ -89,7 +89,7 @@ public sealed class KubernetesConnection : IDisposable
     public void Dispose() => _http?.Dispose();
 }
 
-public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, ITopologyReader, IWorkloadLimitsReader, IPodLogReader, IDisposable
+public sealed partial class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, ITopologyReader, IWorkloadLimitsReader, IPodLogReader, IRateLimitReader, IDisposable
 {
     readonly KubernetesConnection _k8s = new(cfg);
 
@@ -189,6 +189,33 @@ public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRoll
     public async Task<WorkloadLimits?> LimitsAsync(string @namespace, string workload, CancellationToken ct) =>
         await _k8s.SendAsync(HttpMethod.Get, $"apis/apps/v1/namespaces/{@namespace}/deployments/{workload}", null, ct, notFoundIsNull: true) is { } json
             ? ParseLimits(json) : null;
+
+    public async Task<int?> RequestsPerMinuteAsync(string @namespace, string middleware, CancellationToken ct) =>
+        await _k8s.SendAsync(HttpMethod.Get, $"apis/traefik.io/v1alpha1/namespaces/{@namespace}/middlewares/{middleware}", null, ct, notFoundIsNull: true) is { } json
+            ? ParseRequestsPerMinute(json) : null;
+
+    public static int? ParseRequestsPerMinute(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.GetProperty("spec").TryGetProperty("rateLimit", out var limit) || Int(limit, "average") is not (> 0 and var average)) return null;
+        var seconds = 1.0;
+        if (limit.TryGetProperty("period", out var period))
+            seconds = period.ValueKind == JsonValueKind.Number ? period.GetDouble() : Seconds(period.GetString() ?? "");
+        return seconds > 0 ? (int)Math.Round(average * 60 / seconds) : null;
+    }
+
+    static double Seconds(string duration)
+    {
+        if (double.TryParse(duration, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var plain)) return plain;
+        var total = 0.0;
+        foreach (System.Text.RegularExpressions.Match m in DurationPart().Matches(duration))
+            total += double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)
+                * m.Groups[2].Value switch { "h" => 3600, "m" => 60, "ms" => 0.001, _ => 1 };
+        return total;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(\d+(?:\.\d+)?)(ms|h|m|s)")]
+    private static partial System.Text.RegularExpressions.Regex DurationPart();
 
     public static WorkloadLimits ParseLimits(string json)
     {
