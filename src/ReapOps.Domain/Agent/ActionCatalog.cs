@@ -2,12 +2,13 @@ namespace ReapOps.Domain.Agent;
 
 public enum Risk { None, Low, Medium, High }
 
-public sealed record CatalogAction(string Id, string Description, Risk Risk, string Rollback, IReadOnlyList<string> Parameters);
+public sealed record CatalogAction(string Id, string Description, Risk Risk, string Rollback, IReadOnlyList<string> Parameters, bool AgentVisible = true);
 
 public static class ActionCatalog
 {
     public const string Observe = "observe";
     public const string RaiseMaxReplicas = "raise_max_replicas";
+    public const string EndCapacityOverride = "end_capacity_override";
 
     public static readonly IReadOnlyList<CatalogAction> All =
     [
@@ -19,7 +20,13 @@ public static class ActionCatalog
         new("raise_resources", "Raise a workload's CPU or memory requests and limits.", Risk.Medium, "revert the pull request", ["workload", "cpu", "memory"]),
         new("rollback_deployment", "Pin a workload to its previous image digest.", Risk.Medium, "revert the pull request", ["workload"]),
         new("code_fix", "Open a pull request with a code change and tests.", Risk.High, "revert the pull request, canary rollback", ["summary"]),
+        new(EndCapacityOverride, "End an active capacity override early; the controller restores the original ceiling.", Risk.Low,
+            "propose the raise again", ["override"], AgentVisible: false),
     ];
 
+    public static readonly IReadOnlyList<CatalogAction> ForAgent = [.. All.Where(a => a.AgentVisible)];
+
     public static CatalogAction? Find(string id) => All.FirstOrDefault(a => a.Id == id);
+
+    public static CatalogAction? FindForAgent(string id) => ForAgent.FirstOrDefault(a => a.Id == id);
 }

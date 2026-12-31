@@ -78,7 +78,7 @@ public sealed class OperatorSessions
     public Operator? Login(string? name, string? password)
     {
         var who = name?.Trim();
-        if (string.IsNullOrEmpty(who) || who.Length > 60 || password is null) return null;
+        if (string.IsNullOrEmpty(who) || who.Length > 60 || password is null || Domain.Approvals.Proposal.IsSystemActor(who)) return null;
         if (NamedAccounts)
         {
             var account = _accounts.FirstOrDefault(a => string.Equals(a.Name, who, StringComparison.OrdinalIgnoreCase));

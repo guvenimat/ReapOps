@@ -238,6 +238,11 @@ code.query { display: block; margin-top: 4px; white-space: pre-wrap; word-break:
 .timeline li.escalated { border-color: var(--critical); }
 .timeline li.resolved { border-color: var(--ok); }
 .timeline li.execution_applied { border-color: var(--accent); }
+.timeline li.verification_verified { border-color: var(--ok); }
+.timeline li.verification_not_improved, .timeline li.verification_worse { border-color: var(--critical); }
+.verification { margin: var(--space-2) 0; }
+.verification .meter-track { width: 100%; max-width: 320px; margin-top: 6px; }
+.verification .meter-track span { background: var(--warning); }
 .timeline time { font-size: 11px; color: var(--muted); }
 
 .diagnosis { padding: 18px; margin-top: 16px; display: grid; gap: 8px; }

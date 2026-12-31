@@ -28,6 +28,10 @@ public sealed class Proposal : AggregateRoot
 {
     public const int MaxValueLength = 500;
     public static readonly IReadOnlyList<string> BindingParameters = ["commit_sha", "image_digest"];
+    public const string Verifier = "reapops-verifier";
+    public static readonly IReadOnlyList<string> SystemActors = [Verifier, "reapops-executor", "reapops-controller", "reapops"];
+
+    public static bool IsSystemActor(string? name) => name is not null && SystemActors.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
 
     Proposal(Guid id, Guid incidentId, Guid? diagnosisId, string actionId, IReadOnlyDictionary<string, string> parameters, Risk risk, string hash,
         int requiredApprovals, ProposalStatus status, string createdBy, DateTime createdAt, DateTime expiresAt, string? closedBy, string? closeReason,
@@ -78,6 +82,8 @@ public sealed class Proposal : AggregateRoot
         if (string.IsNullOrWhiteSpace(createdBy)) throw new DomainException("proposal.created_by", "Who created the proposal is required");
         var action = ActionCatalog.Find(actionId) ?? throw new DomainException("proposal.action", $"Unknown action '{actionId}'");
         if (action.Id == ActionCatalog.Observe) throw new DomainException("proposal.action", "'observe' is not an action that can be proposed");
+        if (IsSystemActor(createdBy) && !(string.Equals(createdBy.Trim(), Verifier, StringComparison.OrdinalIgnoreCase) && action.Id == ActionCatalog.EndCapacityOverride))
+            throw new DomainException("proposal.created_by", $"{createdBy.Trim()} may not propose {action.Id}");
         var clean = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var (key, value) in parameters)
         {
@@ -125,6 +131,7 @@ public sealed class Proposal : AggregateRoot
     {
         if (string.IsNullOrWhiteSpace(by)) throw new DomainException("proposal.approved_by", "Who approved the proposal is required");
         var name = by.Trim();
+        if (IsSystemActor(name)) throw new DomainException("proposal.approved_by", $"{name} is a system account and cannot approve");
         EnsureOpen(presentedHash, now);
         if (_approvals.Any(a => string.Equals(a.By, name, StringComparison.OrdinalIgnoreCase)))
             throw new DomainException("proposal.already_approved", $"{name} has already approved this proposal");
@@ -141,6 +148,7 @@ public sealed class Proposal : AggregateRoot
     {
         if (string.IsNullOrWhiteSpace(by)) throw new DomainException("proposal.rejected_by", "Who rejected the proposal is required");
         if (string.IsNullOrWhiteSpace(reason)) throw new DomainException("proposal.reason", "A reason is required to reject a proposal");
+        if (IsSystemActor(by)) throw new DomainException("proposal.rejected_by", $"{by.Trim()} is a system account and cannot reject");
         EnsureOpen(presentedHash, now);
         Status = ProposalStatus.Rejected;
         Close(by.Trim(), reason.Trim(), now);

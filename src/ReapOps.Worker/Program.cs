@@ -29,6 +29,9 @@ builder.Services.AddSingleton(capacity);
 var execution = new ExecutionOptions();
 builder.Configuration.GetSection("Execution").Bind(execution);
 builder.Services.AddSingleton(execution);
+var verification = new VerificationOptions();
+builder.Configuration.GetSection("Verification").Bind(verification);
+builder.Services.AddSingleton(verification);
 var approvals = new ApprovalOptions();
 builder.Configuration.GetSection("Approvals").Bind(approvals);
 builder.Services.AddSingleton(approvals);
@@ -38,6 +41,7 @@ builder.Services.AddHostedService<DetectionLoop>();
 builder.Services.AddHostedService<DiagnosisLoop>();
 builder.Services.AddHostedService<ProposalExpiryLoop>();
 builder.Services.AddHostedService<ExecutionLoop>();
+builder.Services.AddHostedService<VerificationLoop>();
 
 var app = builder.Build();
 if (args.Contains("migrate"))

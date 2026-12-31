@@ -412,6 +412,9 @@ public class ExecuteApprovedProposalsTests
             return Task.CompletedTask;
         }
 
+        public Task<IReadOnlyList<Execution>> ToVerifyAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<Execution>>([]);
+        public Task<bool> SaveVerificationAsync(Execution execution, DateTime at, string actor, CancellationToken ct) => Task.FromResult(false);
+
         Task<Proposal?> IProposalReader.GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Proposals.GetValueOrDefault(id));
         Task<IReadOnlyList<Proposal>> IProposalReader.ForIncidentAsync(Guid incidentId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<Proposal>>(Proposals.Values.ToList());
@@ -428,6 +431,8 @@ public class ExecuteApprovedProposalsTests
             Posts++;
             return Task.FromResult(Overrides.TryAdd(o.Ref, o));
         }
+
+        public Task<bool> DeleteAsync(string @namespace, string name, CancellationToken ct) => Task.FromResult(Overrides.Remove($"{@namespace}/{name}"));
 
         public Task<CapacityOverride?> OverrideAsync(string @namespace, string name, CancellationToken ct) =>
             Task.FromResult(Overrides.GetValueOrDefault($"{@namespace}/{name}"));
@@ -652,6 +657,41 @@ public class ExecuteApprovedProposalsTests
         await Run();
         Assert.Equal((ExecutionStatus.Failed, 0), (Of(p).Status, _cluster.Posts));
         Assert.Contains(message, Of(p).Message);
+    }
+
+    [Fact]
+    public async Task An_approved_end_deletes_the_override_and_closes_the_raise()
+    {
+        var raise = Approved();
+        await Run();
+        var reference = Of(raise).OverrideRef!;
+        _gate.Enabled = false;
+        var end = Approved("end_capacity_override", new() { ["override"] = reference });
+        await Run();
+        Assert.Equal((ExecutionStatus.Held, 1), (Of(end).Status, _cluster.Overrides.Count));
+        _gate.Enabled = true;
+        await Run();
+        Assert.Empty(_cluster.Overrides);
+        Assert.Equal((ExecutionStatus.Applied, (string?)null, ExecutionStatus.Expired), (Of(end).Status, Of(end).OverrideRef, Of(raise).Status));
+
+        var again = Approved("end_capacity_override", new() { ["override"] = reference });
+        await Run();
+        Assert.Contains("nothing to end", Of(again).Message);
+    }
+
+    [Theory]
+    [InlineData("other/p-0123456789ab", "is not watched")]
+    [InlineData("shop/api", "is not the name of an override created by ReapOps")]
+    [InlineData("shop/p-0123456789ab", "was not created by ReapOps")]
+    public async Task Only_overrides_created_by_reapops_in_watched_namespaces_can_be_ended(string reference, string message)
+    {
+        var foreign = new CapacityOverride("shop", "p-0123456789ab", new OverrideSpec("api", 6, Start.AddHours(1), null, null, [], null), null, false, []);
+        _cluster.Overrides[foreign.Ref] = foreign;
+        var end = Approved("end_capacity_override", new() { ["override"] = reference });
+        await new ExecuteApprovedProposals(_store, _store, _store, _gate, _cluster, _cluster, _clock, new CapacityOptions { Namespaces = ["shop"] },
+            new ExecutionOptions(), _incidents, _notifier).RunAsync(CancellationToken.None);
+        Assert.Equal((ExecutionStatus.Failed, 1), (Of(end).Status, _cluster.Overrides.Count));
+        Assert.Contains(message, Of(end).Message);
     }
 
     [Fact]

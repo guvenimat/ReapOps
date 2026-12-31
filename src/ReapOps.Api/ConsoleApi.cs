@@ -36,9 +36,12 @@ public sealed record ProposalView(Guid Id, Guid IncidentId, Guid? DiagnosisId, s
             ? $"Needs {p.RequiredApprovals} approvals from named accounts; the shared console login cannot approve it. Configure Console:Operators."
             : null,
         execution is null ? null : new ExecutionView(execution.Status.ToString().ToLowerInvariant(), execution.Message, execution.Target,
-            execution.OverrideRef, execution.ExpiresAt, execution.UpdatedAt));
+            execution.OverrideRef, execution.ExpiresAt, execution.UpdatedAt, execution.Verification is not { } v ? null
+                : new VerificationView(ExecutionVerification.Name(v.Status), v.StartedAt, v.EndsAt, v.Detail, v.DecidedAt, v.FollowUpProposalId)));
 }
-public sealed record ExecutionView(string Status, string? Message, string? Target, string? OverrideRef, DateTime? ExpiresAt, DateTime UpdatedAt);
+public sealed record ExecutionView(string Status, string? Message, string? Target, string? OverrideRef, DateTime? ExpiresAt, DateTime UpdatedAt,
+    VerificationView? Verification = null);
+public sealed record VerificationView(string Status, DateTime StartedAt, DateTime EndsAt, string? Detail, DateTime? DecidedAt, Guid? FollowUpProposalId);
 public sealed record ProposalListView(IReadOnlyList<ProposalView> Proposals, bool NamedAccounts);
 public sealed record ActionListView(IReadOnlyList<Domain.Agent.CatalogAction> Actions);
 public sealed record AuditListView(IReadOnlyList<AuditEntry> Entries, int Page, int PageSize);

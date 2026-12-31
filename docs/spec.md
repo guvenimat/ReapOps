@@ -121,7 +121,8 @@ pending -> approved
 
 - Proposals are created only by an operator in the console, from a diagnosis option or any catalog action except `observe`.
 - Every transition is written to `audit_log` with the person, time, reason and proposal hash, in the same transaction as the change.
-- Execution states (`executing`, `verifying`, `failed`, `rolled_back`) belong to the execution record of milestone 4b.
+- Execution states belong to the execution record of milestone 4b. Its verification is separate:
+  `verifying -> verified | not_improved | worse | inconclusive`.
 
 ## 7. Agent
 
@@ -193,6 +194,7 @@ Hard limits are layered; the TTL is a convenience, not the safety guarantee:
 - The executor has no `kubectl` write access to workloads. It opens pull requests in the GitOps repository, or creates `CapacityOverride` resources that only the controller acts on.
 - Code fixes are a separate flow: the agent drafts a change on a branch in an isolated workspace, CI runs tests, lint and static analysis, a pull request opens, and only an approval merges it. Argo CD deploys it as a canary.
 - Verification: after an action the verifier watches the SLO for a fixed window. If the burn continues or a new error appears, it proposes a rollback (automatic for canaries).
+  A result that cannot be confirmed is recorded as `inconclusive` and proposes nothing.
 - **Kill switch:** one setting stops every executor action and controller change; detection and notifications keep running.
 
 ## 12. Data model (PostgreSQL)

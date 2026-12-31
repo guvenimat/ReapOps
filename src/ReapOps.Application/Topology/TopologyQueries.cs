@@ -147,7 +147,7 @@ public sealed class TopologyQueries(ITopologyReader reader, NodeQueries nodes, I
     {
         var result = new Dictionary<string, DateTime?>(StringComparer.Ordinal);
         foreach (var e in await executions.OpenAsync(ct))
-            if (e.Status == ExecutionStatus.Applied && e.Target is { } target) result[target] = e.ExpiresAt;
+            if (e.Status == ExecutionStatus.Applied && e.OverrideRef is not null && e.Target is { } target) result[target] = e.ExpiresAt;
         return result;
     }
 

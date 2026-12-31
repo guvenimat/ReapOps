@@ -20,7 +20,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
 | 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `high` effort); prompt 2026-11-06.4 scores 4/4 on the evaluation set |
-| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`; verification planned |
+| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, and a verifier checks whether they helped; pull request actions planned |
 | 5. Code fixes: pull requests, canary deploys, rollback | planned |
 
 ## What works today
@@ -56,11 +56,12 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
   parameters (including `commit_sha` and `image_digest` when present); approving or rejecting posts the hash the operator saw, so
   a changed proposal cannot be approved by mistake. One approval by default; the number per risk level and the expiry per action
   (30 minutes, 24 hours for `code_fix`) are configuration. Proposals expire when nobody decides in time or when the incident
-  resolves. The email about a new proposal links to the incident page only, never to an approve URL. Nothing is executed yet.
+  resolves. The email about a new proposal links to the incident page only, never to an approve URL. Only `raise_max_replicas` and
+  `end_capacity_override` are executed; other approved actions are marked unsupported and applied by hand.
 - **Audit log and kill switch.** Proposal creation, approvals, rejections, expiries, acknowledge, resolve and kill switch changes
   are written to an append-only `audit_log` table (who, when, reason, proposal hash) and shown on the console's audit page. The
-  kill switch (`execution_enabled`, on by default) can be flipped from the console header with a reason; the executor of the
-  next milestone will check it before every change.
+  kill switch (`execution_enabled`, on by default) can be flipped from the console header with a reason; the executor
+  checks it before every change.
 
 - **Overview map.** The console opens on KPI tiles (open incidents by severity, SLO budget left, servers ready, pending
   approvals, kill switch) and a topology map: each server is a frame with its Deployments and StatefulSets inside, and
@@ -112,6 +113,22 @@ With Argo CD, the watched application must ignore `spec.maxReplicas` and the `op
 sync with `RespectIgnoreDifferences=true`. Automated syncs use the application's sync options, but a sync started from the CLI or
 the API with its own options must keep `RespectIgnoreDifferences=true`: without it Argo CD writes the Git ceiling back, which undoes
 an active override and ReapOps marks it `Failed`.
+
+## Verification
+
+When a change is applied, the worker watches the incident's own signal for `verification.window` (15 minutes by default, shorter if the
+override expires first) and records one result on the timeline, in the audit log and in the console:
+
+| Result | Meaning |
+|---|---|
+| `verified` | The condition was clear for the last third of the window. For an SLO incident the burn rate over that third also counts: it must be below 3x, the lowest alerting level, because the 30-minute and 2-hour alert windows still hold the bad minutes long after a recovery. |
+| `not_improved` | The condition, or the recent burn rate, is still at an alerting level. |
+| `worse` | The incident escalated or a new incident opened on the same service. The first fifth of the window is a settling period, and anomalies do not count. |
+| `inconclusive` | No traffic data, unreadable signals, a recovery too late to confirm, or a change that ended early. |
+
+`not_improved` and `worse` send an email. If the change was a capacity raise that is still active, the verifier also proposes
+`end_capacity_override`, which needs a normal approval: system accounts cannot approve, and the agent never sees this action.
+Operators can propose it themselves to end an override early. The state is in PostgreSQL, so a worker restart does not lose a window.
 
 ## The diagnosis agent
 

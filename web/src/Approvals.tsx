@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, ApiError, type AuditEntry, type CatalogAction, type KillSwitch, type Proposal } from './api'
+import { api, ApiError, type AuditEntry, type CatalogAction, type KillSwitch, type Proposal, type Verification } from './api'
 
 export type Draft = { diagnosis_id: string | null; action_id: string; parameters: Record<string, string> }
 
@@ -84,7 +84,8 @@ export function Proposals({ incidentId, active, draft, setDraft }: { incidentId:
       {draft && <ProposeForm key={JSON.stringify(draft)} incidentId={incidentId} draft={draft} actions={actions} onDone={() => { setDraft(null); load() }} onCancel={() => setDraft(null)} />}
       {items === undefined ? <p className="muted small">Loading…</p> : items.length === 0 ? (
         <p className="muted small">No proposals. Nothing is changed without one; only approved capacity raises are executed.</p>
-      ) : items.map((p) => <ProposalCard key={p.id} p={p} onChange={load} />)}
+      ) : items.map((p) => <ProposalCard key={p.id} p={p} onChange={load}
+        onEnd={active && !draft ? (override) => setDraft({ diagnosis_id: null, action_id: 'end_capacity_override', parameters: { override } }) : undefined} />)}
     </section>
   )
 }
@@ -130,7 +131,33 @@ const executionClass: Record<string, string> = {
   held: 'pending', created: 'pending', applied: 'resolved', expired: 'expired', rejected: 'rejected', failed: 'engaged', unsupported: 'expired',
 }
 
-function ProposalCard({ p, onChange }: { p: Proposal; onChange: () => void }) {
+const verificationClass: Record<Verification['status'], string> = {
+  verifying: 'pending', verified: 'resolved', not_improved: 'engaged', worse: 'engaged', inconclusive: 'expired',
+}
+
+export function verificationProgress(v: Verification, now: number) {
+  const start = Date.parse(v.started_at)
+  const total = Date.parse(v.ends_at) - start
+  return total <= 0 ? 100 : Math.round(Math.min(1, Math.max(0, (now - start) / total)) * 100)
+}
+
+function VerificationRow({ v, now }: { v: Verification; now: number }) {
+  const progress = verificationProgress(v, now)
+  return (
+    <div className="small verification" data-testid="verification">
+      <span className={`status ${verificationClass[v.status]}`}>{v.status.replace('_', ' ')}</span>
+      {v.detail && <span className="muted"> {v.detail}</span>}
+      {v.status === 'verifying' && (
+        <div className="meter-track" role="progressbar" aria-label="Verification progress" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+          <span style={{ width: `${progress}%` }} />
+        </div>
+      )}
+      {v.follow_up_proposal_id && <p className="muted">A proposal to end the override is on this incident.</p>}
+    </div>
+  )
+}
+
+function ProposalCard({ p, onChange, onEnd }: { p: Proposal; onChange: () => void; onEnd?: (override: string) => void }) {
   const now = useNow(1000)
   const [error, setError] = useState<string>()
   async function decide(run: () => Promise<Proposal>) {
@@ -170,6 +197,10 @@ function ProposalCard({ p, onChange }: { p: Proposal; onChange: () => void }) {
           {p.execution.status === 'applied' && p.execution.expires_at && <span className="muted"> until {time(p.execution.expires_at)} ({countdown(p.execution.expires_at, now)})</span>}
           {p.execution.message && <span className="muted"> · {p.execution.message}</span>}
         </p>
+      )}
+      {p.execution?.verification && <VerificationRow v={p.execution.verification} now={now} />}
+      {onEnd && p.execution?.status === 'applied' && p.execution.override_ref && (
+        <div className="actions"><button className="ghost small" onClick={() => onEnd(p.execution!.override_ref!)}>Propose ending it early</button></div>
       )}
       {p.status === 'pending' && (
         <div className="actions">

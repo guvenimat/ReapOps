@@ -32,7 +32,7 @@ public static class DiagnosisPolicy
         var options = new List<ProposedOption>();
         foreach (var option in draft.Options)
         {
-            if (ActionCatalog.Find(option.ActionId) is not { } action)
+            if (ActionCatalog.FindForAgent(option.ActionId) is not { } action)
             {
                 notes.Add($"Dropped option '{option.ActionId}': not in the action catalog");
                 continue;

@@ -48,6 +48,9 @@ capacity:
 execution:
   maxDelayAfterApproval: "00:15:00"
 
+verification:
+  window: "00:15:00"
+
 kyverno:
   enabled: true
   globalCeiling: 16
