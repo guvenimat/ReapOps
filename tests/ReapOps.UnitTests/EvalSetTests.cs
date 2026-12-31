@@ -131,10 +131,10 @@ public class EvalSetTests
         new EvaluateDiagnoses(new Scripted(next), new Clock(), new AgentOptions()).RunAsync([c], CancellationToken.None, repeat);
 
     [Fact]
-    public void The_set_has_seven_cases_that_record_every_tool_and_need_tools_to_solve()
+    public void The_set_has_eight_cases_that_record_every_tool_and_need_tools_to_solve()
     {
         var cases = Cases();
-        Assert.Equal(7, cases.Count);
+        Assert.Equal(8, cases.Count);
         Assert.All(cases, c =>
         {
             Assert.All(AllTools, t => Assert.Contains(c.Recorded, r => r.Tool == t));

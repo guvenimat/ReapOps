@@ -6,8 +6,11 @@ using ReapOps.Domain.Agent;
 
 namespace ReapOps.Application.Diagnosis;
 
-public static class ToolOutput
+public static partial class ToolOutput
 {
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?i)<\s*/?\s*tool_output[^>\n]*>?")]
+    private static partial System.Text.RegularExpressions.Regex Tag();
+
     public const int MaxLength = 4000;
 
     public const int MaxTraceLength = 2000;
@@ -24,6 +27,7 @@ public static class ToolOutput
     {
         var text = Domain.Agent.Redactor.Redact(content);
         if (text.Length > MaxLength) text = text[..MaxLength] + "\n[truncated]";
+        text = Tag().Replace(text, "[tag]");
         return $"<tool_output tool=\"{tool}\" call_id=\"{callId}\">\n{text}\n</tool_output>";
     }
 

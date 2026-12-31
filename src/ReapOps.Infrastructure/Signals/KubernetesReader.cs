@@ -89,7 +89,7 @@ public sealed class KubernetesConnection : IDisposable
     public void Dispose() => _http?.Dispose();
 }
 
-public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, ITopologyReader, IWorkloadLimitsReader, IDisposable
+public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, ITopologyReader, IWorkloadLimitsReader, IPodLogReader, IDisposable
 {
     readonly KubernetesConnection _k8s = new(cfg);
 
@@ -263,6 +263,35 @@ public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRoll
                 spec.TryGetProperty("minReplicas", out var min) ? min.GetInt32() : 1,
                 Int(spec, "maxReplicas"),
                 Int(status, "desiredReplicas")));
+        }
+        return list;
+    }
+
+    const int MaxLogBytes = 512 * 1024;
+
+    public async Task<IReadOnlyList<ContainerRun>> ContainersAsync(string @namespace, string pod, CancellationToken ct) =>
+        ParseContainers(await GetAsync($"api/v1/namespaces/{@namespace}/pods/{pod}", ct));
+
+    public Task<string> LogAsync(string @namespace, string pod, string container, bool previous, int lines, CancellationToken ct) =>
+        GetAsync($"api/v1/namespaces/{@namespace}/pods/{pod}/log?container={Uri.EscapeDataString(container)}&tailLines={lines}&limitBytes={MaxLogBytes}{(previous ? "&previous=true" : "")}", ct);
+
+    public static IReadOnlyList<ContainerRun> ParseContainers(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var list = new List<ContainerRun>();
+        if (!doc.RootElement.TryGetProperty("status", out var status)) return list;
+        foreach (var (key, init) in new[] { ("initContainerStatuses", true), ("containerStatuses", false) })
+        {
+            if (!status.TryGetProperty(key, out var containers)) continue;
+            foreach (var c in containers.EnumerateArray())
+            {
+                JsonElement Ended(string state) => c.TryGetProperty(state, out var s) && s.TryGetProperty("terminated", out var t) ? t : default;
+                var now = Ended("state");
+                if (init && now.ValueKind == JsonValueKind.Object && Int(now, "exitCode") == 0) continue;
+                var last = Ended("lastState") is { ValueKind: JsonValueKind.Object } previous ? previous : now;
+                var ended = last.ValueKind == JsonValueKind.Object;
+                list.Add(new ContainerRun(Text(c, "name") ?? "", Int(c, "restartCount"), Text(last, "reason"), ended ? Int(last, "exitCode") : null));
+            }
         }
         return list;
     }

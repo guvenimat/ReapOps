@@ -32,6 +32,14 @@ public interface IRolloutReader
     Task<IReadOnlyList<Rollout>> RolloutsAsync(string @namespace, CancellationToken ct);
 }
 
+public sealed record ContainerRun(string Name, int Restarts, string? LastReason, int? LastExitCode);
+
+public interface IPodLogReader
+{
+    Task<IReadOnlyList<ContainerRun>> ContainersAsync(string @namespace, string pod, CancellationToken ct);
+    Task<string> LogAsync(string @namespace, string pod, string container, bool previous, int lines, CancellationToken ct);
+}
+
 public interface IIncidentReader
 {
     Task<IReadOnlyList<Incident>> ActiveAsync(CancellationToken ct);

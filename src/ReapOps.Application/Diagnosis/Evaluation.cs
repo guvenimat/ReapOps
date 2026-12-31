@@ -87,6 +87,7 @@ public sealed class EvaluateDiagnoses(IDiagnosisModel model, IClock clock, Agent
         QueryMetricsTool.Definition,
         ListMetricsTool.Definition,
         WorkloadStatusTool.Definition,
+        PodLogsTool.Definition,
         RecentDeploysTool.Definition,
         NodeStatusTool.Definition,
         IncidentHistoryTool.Definition,
