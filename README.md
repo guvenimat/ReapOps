@@ -172,7 +172,8 @@ The branch's CI runs code that a model wrote. Give that workflow read-only permi
 
 When an incident opens or escalates, the agent gets a brief (the detection evidence) and seven read-only tools: `list_metrics`
 (which metrics exist), `query_metrics` (PromQL now or in the past), `workload_status` (autoscalers and pod states of a watched
-namespace), `pod_logs` (the last lines and exit code of the pod that stopped most recently, before and after its restart),
+namespace), `pod_logs` (the last lines and exit code of the pod that stopped within the last hour, before and after its restart, or else the replica
+with the most errors in its log),
 `recent_deploys` (the latest rollouts per deployment from its ReplicaSets: revision, time, images and the image
 before, ready replicas), `node_status` (per node: conditions, capacity and allocatable, requested resources, usage, kubelet,
 OS and kernel, taints, the watched pods on it and pods still waiting for a node) and `incident_history`. At an autoscaling
