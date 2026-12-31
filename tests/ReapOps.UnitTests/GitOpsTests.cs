@@ -134,7 +134,7 @@ public class RateLimitCutTests
     [InlineData("""{"average":600,"period":"1h"}""", 10)]
     [InlineData("""{"average":0}""", null)]
     public void The_running_limit_is_read_per_minute(string limit, int? expected) =>
-        Assert.Equal(expected, KubernetesReader.ParseRequestsPerMinute($$"""{"spec":{"rateLimit":{{limit}}}}"""));
+        Assert.Equal(expected, KubernetesReader.ParseRequestsPerMinute("{\"spec\":{\"rateLimit\":" + limit + "}}"));
 
     [Fact]
     public void A_middleware_of_another_kind_is_not_a_rate_limit() =>
