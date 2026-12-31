@@ -18,6 +18,11 @@ rules:
     resources: ["pods/log"]
     verbs: ["get"]
   {{- end }}
+  {{- if .Values.gitOps.rateLimits }}
+  - apiGroups: ["traefik.io"]
+    resources: ["middlewares"]
+    verbs: ["get"]
+  {{- end }}
   - apiGroups: ["autoscaling"]
     resources: ["horizontalpodautoscalers"]
     verbs: ["get", "list"]

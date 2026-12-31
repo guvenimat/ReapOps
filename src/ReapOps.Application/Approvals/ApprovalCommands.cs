@@ -34,6 +34,9 @@ public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader d
         if (proposal.ActionId == Domain.Agent.ActionCatalog.RaiseResources && gitOps is { IsEnabled: true }
             && Domain.GitOps.LimitRaise.Resolve(proposal.Parameters, gitOps.Targets(), capacity.Namespaces).Error is { } badLimit)
             throw new DomainException("proposal.parameters", badLimit);
+        if (proposal.ActionId == Domain.Agent.ActionCatalog.TightenRateLimit && gitOps is { IsEnabled: true, RateLimits.IsEnabled: true }
+            && Domain.GitOps.RateLimitCut.Resolve(proposal.Parameters, gitOps.RateLimits.Targets(), capacity.Namespaces).Error is { } badRate)
+            throw new DomainException("proposal.parameters", badRate);
         if (proposal.ActionId == Domain.Agent.ActionCatalog.EndCapacityOverride
             && Domain.Capacity.Execution.ParseOverrideRef(proposal.Parameters.GetValueOrDefault("override"), capacity.Namespaces).Error is { } badRef)
             throw new DomainException("proposal.parameters", badRef);

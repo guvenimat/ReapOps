@@ -74,12 +74,79 @@ public class LimitRaiseTests
     }
 }
 
+public class RateLimitCutTests
+{
+    static readonly Dictionary<string, RateLimitTarget> Targets = new()
+    {
+        ["auth"] = new("shop/limit-auth", ["/api/v1/auth"], 20),
+        ["search"] = new("shop/limit-search", ["/api/v1/search", "/search"], 60),
+        ["foreign"] = new("other/limit", ["/foreign"], 1),
+    };
+
+    static (RateLimitCut? Cut, string? Error) Resolve(string routes, string rate) =>
+        RateLimitCut.Resolve(new Dictionary<string, string> { ["routes"] = routes, ["requests_per_minute"] = rate }, Targets, ["shop"]);
+
+    [Theory]
+    [InlineData("search", "search")]
+    [InlineData("/api/v1/search", "search")]
+    [InlineData("POST /api/v1/auth/login, /search", "auth, search")]
+    [InlineData("/api/v1/auth/*,/api/v1/auth/login", "auth")]
+    public void Routes_are_matched_by_name_or_path(string routes, string expected)
+    {
+        var (cut, error) = Resolve(routes, "60");
+        Assert.Null(error);
+        Assert.Equal(expected, cut!.Target);
+    }
+
+    [Theory]
+    [InlineData("", "60", "routes is required")]
+    [InlineData("/api/v1/orders", "60", "no configured rate limit; available: auth (/api/v1/auth); search (/api/v1/search, /search)")]
+    [InlineData("/searching", "60", "no configured rate limit")]
+    [InlineData("/", "60", "no configured rate limit")]
+    [InlineData("foreign", "60", "no configured rate limit")]
+    [InlineData("search", "0", "whole number above 0")]
+    [InlineData("search", "60.5", "whole number above 0")]
+    [InlineData("search", "59", "below the minimum 60 for search")]
+    [InlineData("auth,search", "30", "below the minimum 60 for search")]
+    public void An_invalid_cut_is_explained(string routes, string rate, string expected)
+    {
+        var (cut, error) = Resolve(routes, rate);
+        Assert.Null(cut);
+        Assert.Contains(expected, error);
+    }
+
+    [Fact]
+    public void A_limit_is_only_ever_lowered()
+    {
+        var cut = Resolve("auth,search", "100").Cut!;
+        Assert.Null(cut.NotACut(new Dictionary<string, int?> { ["auth"] = 300, ["search"] = 1200 }));
+        Assert.Contains("does not lower the current limit 100 of auth", cut.NotACut(new Dictionary<string, int?> { ["auth"] = 100, ["search"] = 1200 }));
+        Assert.Contains("does not exist", cut.NotACut(new Dictionary<string, int?> { ["auth"] = 300, ["search"] = null }));
+        Assert.False(cut.IsLive(new Dictionary<string, int?> { ["auth"] = 100, ["search"] = 1200 }));
+        Assert.True(cut.IsLive(new Dictionary<string, int?> { ["auth"] = 100, ["search"] = 100 }));
+    }
+
+    [Theory]
+    [InlineData("""{"average":300,"period":"1m"}""", 300)]
+    [InlineData("""{"average":300,"period":"1m0s","burst":50}""", 300)]
+    [InlineData("""{"average":5}""", 300)]
+    [InlineData("""{"average":10,"period":2}""", 300)]
+    [InlineData("""{"average":600,"period":"1h"}""", 10)]
+    [InlineData("""{"average":0}""", null)]
+    public void The_running_limit_is_read_per_minute(string limit, int? expected) =>
+        Assert.Equal(expected, KubernetesReader.ParseRequestsPerMinute("{\"spec\":{\"rateLimit\":" + limit + "}}"));
+
+    [Fact]
+    public void A_middleware_of_another_kind_is_not_a_rate_limit() =>
+        Assert.Null(KubernetesReader.ParseRequestsPerMinute("""{"spec":{"headers":{}}}"""));
+}
+
 public class PullRequestExecutorTests
 {
     static readonly DateTime Start = new(2026, 12, 31, 12, 0, 0, DateTimeKind.Utc);
     const string Url = "https://github.com/example/shop/pull/7";
 
-    sealed class World : IClock, IExecutionGate, IExecutionReader, IExecutionStore, IProposalReader, IGitOpsRepository, IWorkloadLimitsReader,
+    sealed class World : IClock, IExecutionGate, IExecutionReader, IExecutionStore, IProposalReader, IGitOpsRepository, IWorkloadLimitsReader, IRateLimitReader,
         ICapacityOverrideCreator, ICapacityReader, INotifier, IIncidentReader
     {
         public DateTime UtcNow { get; set; } = Start;
@@ -106,6 +173,9 @@ public class PullRequestExecutorTests
             if (Refusal is not null) throw new GitOpsRefusedException(Refusal);
             return Task.FromResult(Pr!);
         }
+        public int? Rate = 1200;
+        public Task<int?> RequestsPerMinuteAsync(string @namespace, string middleware, CancellationToken ct) =>
+            Task.FromResult((@namespace, middleware) == ("shop", "limit-search") ? Rate : null);
         public Task<WorkloadLimits?> LimitsAsync(string @namespace, string workload, CancellationToken ct) => Task.FromResult(Limits);
 
         public Task<bool> IsExecutionEnabledAsync(CancellationToken ct) => Task.FromResult(Enabled);
@@ -152,9 +222,10 @@ public class PullRequestExecutorTests
             Repo = "example/shop",
             FilePath = "values-reapops.json",
             Workloads = new() { ["shop/api"] = new() { ValuesPath = "api.resources.limits", MaxCpu = "2", MaxMemory = "512Mi" } },
+            RateLimits = new() { ValuesPath = "rateLimits.requestsPerMinute", Routes = new() { ["search"] = new() { Middleware = "shop/limit-search", Paths = ["/search"], MinPerMinute = 60 } } },
         };
         _execute = new ExecuteApprovedProposals(_w, _w, _w, _w, _w, _w, _w, capacity, new ExecutionOptions(), _w, _w, null,
-            new PullRequestExecutor(_w, _w, options, capacity, _w, _w));
+            new PullRequestExecutor(_w, _w, _w, options, capacity, _w, _w));
         var p = Proposal.Create(Guid.NewGuid(), Guid.NewGuid(), null, ActionCatalog.RaiseResources,
             new Dictionary<string, string> { ["workload"] = "api", ["cpu"] = "keep", ["memory"] = "512Mi" }, "Ayse", ApprovalPolicy.Default, Start);
         p.Approve("Bora", p.Hash, Start);
@@ -188,6 +259,38 @@ public class PullRequestExecutorTests
         e = await Run(2);
         Assert.Equal((ExecutionStatus.Applied, Url), (e.Status, e.PullRequestUrl));
         Assert.Single(_w.Opened);
+    }
+
+    void ProposeCut(string rate)
+    {
+        var p = Proposal.Create(Guid.NewGuid(), Guid.NewGuid(), null, ActionCatalog.TightenRateLimit,
+            new Dictionary<string, string> { ["routes"] = "/search", ["requests_per_minute"] = rate }, "Ayse", ApprovalPolicy.Default, Start);
+        p.Approve("Bora", p.Hash, Start);
+        _w.Proposal = p;
+    }
+
+    [Fact]
+    public async Task An_approved_rate_limit_opens_a_pull_request_and_is_applied_when_the_ingress_has_it()
+    {
+        ProposeCut("120");
+        var e = await Run();
+        Assert.Equal((ExecutionStatus.Created, "search", Url), (e.Status, e.Target, e.PullRequestUrl));
+        var change = Assert.Single(_w.Opened);
+        Assert.Equal("rateLimits.requestsPerMinute", change.ValuesPath);
+        Assert.Equal([new("search", "120")], change.Values);
+        Assert.Contains("| search requests per minute | 1200 | 120 |", change.Body);
+        _w.Pr = _w.Pr! with { State = PullRequestState.Merged, MergedAt = _w.UtcNow };
+        Assert.Equal(ExecutionStatus.Created, (await Run(2)).Status);
+        _w.Rate = 120;
+        Assert.Equal(ExecutionStatus.Applied, (await Run(2)).Status);
+    }
+
+    [Fact]
+    public async Task A_rate_limit_that_is_not_lower_opens_nothing()
+    {
+        ProposeCut("1200");
+        Assert.Contains("does not lower", (await Run()).Message);
+        Assert.Equal((ExecutionStatus.Failed, 0), (_w.Execution!.Status, _w.Opened.Count));
     }
 
     [Fact]

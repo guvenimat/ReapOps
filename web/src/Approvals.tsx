@@ -83,7 +83,7 @@ export function Proposals({ incidentId, active, draft, setDraft }: { incidentId:
       </div>
       {draft && <ProposeForm key={JSON.stringify(draft)} incidentId={incidentId} draft={draft} actions={actions} onDone={() => { setDraft(null); load() }} onCancel={() => setDraft(null)} />}
       {items === undefined ? <p className="muted small">Loading…</p> : items.length === 0 ? (
-        <p className="muted small">No proposals. Nothing is changed without one; approved capacity raises are executed, and approved limit raises become a pull request for you to merge.</p>
+        <p className="muted small">No proposals. Nothing is changed without one; approved capacity raises are executed, and approved resource and rate limit changes become a pull request for you to merge.</p>
       ) : items.map((p) => <ProposalCard key={p.id} p={p} onChange={load}
         onEnd={active && !draft ? (override) => setDraft({ diagnosis_id: null, action_id: 'end_capacity_override', parameters: { override } }) : undefined} />)}
     </section>

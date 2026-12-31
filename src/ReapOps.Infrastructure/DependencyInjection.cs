@@ -68,6 +68,7 @@ public static class DependencyInjection
         services.AddSingleton<IGitOpsRepository>(sp => new GitHubRepository(sp.GetRequiredService<IConfiguration>()["GitOps:Token"],
             sp.GetRequiredService<GitOpsOptions>(), new HttpClientHandler()));
         services.AddSingleton<IWorkloadLimitsReader>(sp => sp.GetRequiredService<KubernetesReader>());
+        services.AddSingleton<IRateLimitReader>(sp => sp.GetRequiredService<KubernetesReader>());
         services.AddSingleton<PullRequestExecutor>();
         services.AddSingleton<ExecuteApprovedProposals>();
         services.AddSingleton<VerifyExecutions>();

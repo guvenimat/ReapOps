@@ -154,7 +154,7 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
         Execution With(ExecutionStatus status, string message, string? target = null, string? overrideRef = null, DateTime? expiresAt = null) =>
             new(p.Id, p.IncidentId, p.Hash, p.ActionId, target ?? before?.Target, overrideRef, status, message, expiresAt, before?.CreatedAt ?? now, now);
 
-        var viaPullRequest = p.ActionId == ActionCatalog.RaiseResources && pullRequests is { IsConfigured: true };
+        var viaPullRequest = pullRequests?.Supports(p.ActionId) == true;
         if (!viaPullRequest && p.ActionId is not (ActionCatalog.RaiseMaxReplicas or ActionCatalog.EndCapacityOverride))
             return before is null ? With(ExecutionStatus.Unsupported, Unsupported) : null;
         if (!enabled)

@@ -6,7 +6,7 @@ namespace ReapOps.Application.Diagnosis;
 
 public sealed class DiagnoseIncident(IDiagnosisModel model, IEnumerable<IAgentTool> tools, IDiagnosisStore store, IClock clock, AgentOptions options)
 {
-    public const string PromptVersion = "2026-12-31.8";
+    public const string PromptVersion = "2026-12-31.9";
 
     public const string SystemPrompt = """
         You are the diagnosis agent of ReapOps, an operations control plane for Kubernetes services.

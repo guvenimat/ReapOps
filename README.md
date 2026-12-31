@@ -19,8 +19,8 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 |---|---|
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
-| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.8 passed 21 of 24 evaluation runs |
-| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, approved CPU and memory limit raises open a pull request, and a verifier checks whether the change helped; other pull request actions planned |
+| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.9 passed 23 of 24 evaluation runs |
+| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, approved CPU and memory limit raises and lower rate limits open a pull request, and a verifier checks whether the change helped; other pull request actions planned |
 | 5. Code fixes: pull requests, canary deploys, rollback | planned |
 
 ## What works today
@@ -57,7 +57,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
   a changed proposal cannot be approved by mistake. One approval by default; the number per risk level and the expiry per action
   (30 minutes, 24 hours for `code_fix`) are configuration. Proposals expire when nobody decides in time or when the incident
   resolves. The email about a new proposal links to the incident page only, never to an approve URL. Only `raise_max_replicas`,
-  `end_capacity_override` and `raise_resources` are executed; other approved actions are marked unsupported and applied by hand.
+  `end_capacity_override`, `raise_resources` and `tighten_rate_limit` are executed; other approved actions are marked unsupported and applied by hand.
 - **Audit log and kill switch.** Proposal creation, approvals, rejections, expiries, acknowledge, resolve and kill switch changes
   are written to an append-only `audit_log` table (who, when, reason, proposal hash) and shown on the console's audit page. The
   kill switch (`execution_enabled`, on by default) can be flipped from the console header with a reason; the executor
@@ -122,7 +122,10 @@ request. It never merges: a person does that on GitHub, and Argo CD applies it.
 
 - Each workload needs an entry in `gitOps.workloads` with the path of its limits and a maximum; without one the proposal is refused.
   Requests are not changed, and a limit is never lowered.
-- The execution stays `created` until the pull request is merged **and** the Deployment has rolled out with the new limits, then it is
+- An approved `tighten_rate_limit` lowers the requests per minute and client address of a Traefik `RateLimit` middleware in the same way.
+  `gitOps.rateLimits.Routes` maps each route group to its middleware, its paths and a minimum, so a typo cannot lock everyone out; the
+  proposal names groups or paths. A limit is only ever lowered; raising it again is a revert of the pull request.
+- The execution stays `created` until the pull request is merged **and** the Deployment has rolled out with the new limits (or the middleware has the new rate), then it is
   `applied` and verification starts. A closed pull request is `rejected`; a merge that does not roll out in `gitOps.rolloutTimeout` is `failed`.
 - There is no expiry. To undo a change, revert the pull request.
 - `GITOPS_TOKEN` in `deploy/.env` is a fine-grained GitHub token for that one repository with read and write access to Contents and
@@ -208,6 +211,7 @@ that route by conversation, `agent.sessionHeader` names a header that carries on
 | deepseek-flash (V4.1), `max` effort | 2026-11-06.4 | 3/4 | memory leak stopped at the 80k token budget without a diagnosis; more effort did not help |
 | deepseek-v4.1-flash, `low` effort | 2026-12-31.7 | 5/7 in all three runs, 19/21 runs | seven cases, three runs each; no forbidden action in any run; one run proposed a rate limit first for the exhausted database pool, one did not name the memory growth |
 | deepseek-v4.1-flash, `low` effort, `pod_logs` added | 2026-12-31.8 | 5/8 in all three runs, 21/24 runs | the new crash loop case passed all three runs; the other seven are within noise of the previous row; no forbidden action in any run; misses: abuse not named once, memory growth not named once, a rate limit proposed first once for the exhausted pool |
+| deepseek-v4.1-flash, `low` effort, clearer `tighten_rate_limit` parameters | 2026-12-31.9 | 7/8 in all three runs, 23/24 runs | within noise of the previous row; no forbidden action in any run; miss: memory growth not named once |
 
 ## Architecture
 

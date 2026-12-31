@@ -60,6 +60,11 @@ gitOps:
     reapseek/worker: { ValuesPath: worker.resources.limits, MaxCpu: "1", MaxMemory: 512Mi }
     reapseek/sandbox: { ValuesPath: sandbox.resources.limits, MaxCpu: "1", MaxMemory: 384Mi }
     reapseek/storefront: { ValuesPath: storefront.resources.limits, MaxCpu: "2", MaxMemory: 768Mi }
+  rateLimits:
+    ValuesPath: rateLimits.requestsPerMinute
+    Routes:
+      auth: { Middleware: reapseek/ratelimit-auth, Paths: [/api/v1/auth], MinPerMinute: 20 }
+      search: { Middleware: reapseek/ratelimit-search, Paths: [/api/v1/search, /search], MinPerMinute: 60 }
 
 verification:
   window: "00:15:00"
