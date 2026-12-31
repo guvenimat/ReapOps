@@ -19,7 +19,7 @@ public static partial class Redactor
     [GeneratedRegex(@"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")]
     private static partial Regex Email();
 
-    [GeneratedRegex(@"(?<!\d)(\+?\d[\d \-]{8,}\d)(?!\d)")]
+    [GeneratedRegex(@"(?<!\d)(?!(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?: \d{2}:\d{2}|(?![\d\-]| \d)))(\+?\d[\d \-]{8,}\d)(?!\d)")]
     private static partial Regex Phone();
 
     [GeneratedRegex(@"\b\d{4}[ \-]?\d{4}[ \-]?\d{4}[ \-]?\d{4}\b")]

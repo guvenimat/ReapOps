@@ -18,6 +18,8 @@ public class RedactorTests
     [InlineData("key sk_test_abcdefghijkl used", "[redacted key]")]
     [InlineData("mail ayse@example.com failed", "[redacted email]")]
     [InlineData("call +90 100 000 00 01 now", "[redacted phone]")]
+    [InlineData("since 2026-12-31 11:17:32Z call 0100 000 00 01", "since 2026-12-31 11:17:32Z call [redacted phone]")]
+    [InlineData("on 2026-12-31, call 2010-10-10 000 01", "on 2026-12-31, call [redacted phone]")]
     [InlineData("card 4242 4242 4242 4242", "[redacted card]")]
     public void Secrets_and_personal_data_are_masked(string input, string expected)
     {
