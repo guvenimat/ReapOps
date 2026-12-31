@@ -200,7 +200,7 @@ function ProposalCard({ p, onChange, onEnd }: { p: Proposal; onChange: () => voi
       )}
       {p.execution?.verification && <VerificationRow v={p.execution.verification} now={now} />}
       {onEnd && p.execution?.status === 'applied' && p.execution.override_ref && (
-        <button className="ghost small" onClick={() => onEnd(p.execution!.override_ref!)}>Propose ending it early</button>
+        <div className="actions"><button className="ghost small" onClick={() => onEnd(p.execution!.override_ref!)}>Propose ending it early</button></div>
       )}
       {p.status === 'pending' && (
         <div className="actions">
