@@ -1,4 +1,5 @@
 using ReapOps.Application.Approvals;
+using ReapOps.Application.GitOps;
 using ReapOps.Application.Ports;
 using ReapOps.Domain.Agent;
 using ReapOps.Domain.Approvals;
@@ -37,7 +38,7 @@ public sealed record ExecutionRunResult(int Created, int Changed, IReadOnlyList<
 
 public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecutionStore store, IProposalReader proposals, IExecutionGate gate,
     ICapacityOverrideCreator creator, ICapacityReader overrides, IClock clock, CapacityOptions capacity, ExecutionOptions options,
-    IIncidentReader incidents, INotifier notifier, NodeRoomCheck? room = null)
+    IIncidentReader incidents, INotifier notifier, NodeRoomCheck? room = null, PullRequestExecutor? pullRequests = null)
 {
     public const string Actor = "reapops-executor";
     public const string Reverted = "capacity override reverted by someone else";
@@ -67,6 +68,11 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
         }
         foreach (var e in await executions.OpenAsync(ct))
         {
+            if (e.PullRequestUrl is not null)
+            {
+                if (await FollowPullRequestAsync(e, errors, ct)) changed++;
+                continue;
+            }
             if (e.OverrideRef?.Split('/') is not [var ns, var name]) continue;
             try
             {
@@ -85,6 +91,22 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
             }
         }
         return new ExecutionRunResult(created, changed, errors);
+    }
+
+    async Task<bool> FollowPullRequestAsync(Execution e, List<string> errors, CancellationToken ct)
+    {
+        try
+        {
+            if (pullRequests is not { IsConfigured: true } || await pullRequests.FollowAsync(e, ct) is not { } step) return false;
+            if (step.Status == e.Status && step.Message == e.Message) return false;
+            await store.SaveAsync(e with { Status = step.Status, Message = step.Message, UpdatedAt = clock.UtcNow }, Actor, ct);
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            errors.Add($"{e.PullRequestUrl}: {ex.Message}");
+            return false;
+        }
     }
 
     async Task NotifyRevertedAsync(Execution e, CancellationToken ct, List<string> errors)
@@ -132,7 +154,8 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
         Execution With(ExecutionStatus status, string message, string? target = null, string? overrideRef = null, DateTime? expiresAt = null) =>
             new(p.Id, p.IncidentId, p.Hash, p.ActionId, target ?? before?.Target, overrideRef, status, message, expiresAt, before?.CreatedAt ?? now, now);
 
-        if (p.ActionId is not (ActionCatalog.RaiseMaxReplicas or ActionCatalog.EndCapacityOverride))
+        var viaPullRequest = p.ActionId == ActionCatalog.RaiseResources && pullRequests is { IsConfigured: true };
+        if (!viaPullRequest && p.ActionId is not (ActionCatalog.RaiseMaxReplicas or ActionCatalog.EndCapacityOverride))
             return before is null ? With(ExecutionStatus.Unsupported, Unsupported) : null;
         if (!enabled)
             return before?.Status == ExecutionStatus.Held ? null : With(ExecutionStatus.Held, "execution is disabled by the kill switch; it will run when it is enabled again");
@@ -143,6 +166,11 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
             return With(ExecutionStatus.Expired,
                 $"approved at {approvedAt:yyyy-MM-dd HH:mm:ss} UTC, more than {options.MaxDelayAfterApproval.TotalMinutes:0.#} minutes ago; approve it again");
         if (p.ActionId == ActionCatalog.EndCapacityOverride) return await EndAsync(p, With, ct);
+        if (viaPullRequest)
+        {
+            var step = await pullRequests!.OpenAsync(p, ct);
+            return With(step.Status, step.Message, step.Target) with { PullRequestUrl = step.Url };
+        }
         var (target, error) = capacity.Limits().ResolveRaise(p.Parameters, capacity.Namespaces);
         if (target is null) return With(ExecutionStatus.Failed, error!);
         if (capacity.RequireNodeRoom && room is not null)

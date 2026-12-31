@@ -30,7 +30,7 @@ export type Proposal = {
 }
 export type Execution = {
   status: 'held' | 'created' | 'applied' | 'expired' | 'rejected' | 'failed' | 'unsupported'; message: string | null
-  target: string | null; override_ref: string | null; expires_at: string | null; updated_at: string
+  target: string | null; override_ref: string | null; pull_request_url: string | null; expires_at: string | null; updated_at: string
   verification: Verification | null
 }
 export type Verification = {

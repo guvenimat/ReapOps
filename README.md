@@ -20,7 +20,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
 | 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort, not evaluated yet); prompt 2026-11-06.4 scored 4/4 on the evaluation set with `high` effort |
-| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, and a verifier checks whether they helped; pull request actions planned |
+| 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, approved CPU and memory limit raises open a pull request, and a verifier checks whether the change helped; other pull request actions planned |
 | 5. Code fixes: pull requests, canary deploys, rollback | planned |
 
 ## What works today
@@ -56,8 +56,8 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
   parameters (including `commit_sha` and `image_digest` when present); approving or rejecting posts the hash the operator saw, so
   a changed proposal cannot be approved by mistake. One approval by default; the number per risk level and the expiry per action
   (30 minutes, 24 hours for `code_fix`) are configuration. Proposals expire when nobody decides in time or when the incident
-  resolves. The email about a new proposal links to the incident page only, never to an approve URL. Only `raise_max_replicas` and
-  `end_capacity_override` are executed; other approved actions are marked unsupported and applied by hand.
+  resolves. The email about a new proposal links to the incident page only, never to an approve URL. Only `raise_max_replicas`,
+  `end_capacity_override` and `raise_resources` are executed; other approved actions are marked unsupported and applied by hand.
 - **Audit log and kill switch.** Proposal creation, approvals, rejections, expiries, acknowledge, resolve and kill switch changes
   are written to an append-only `audit_log` table (who, when, reason, proposal hash) and shown on the console's audit page. The
   kill switch (`execution_enabled`, on by default) can be flipped from the console header with a reason; the executor
@@ -113,6 +113,21 @@ With Argo CD, the watched application must ignore `spec.maxReplicas` and the `op
 sync with `RespectIgnoreDifferences=true`. Automated syncs use the application's sync options, but a sync started from the CLI or
 the API with its own options must keep `RespectIgnoreDifferences=true`: without it Argo CD writes the Git ceiling back, which undoes
 an active override and ReapOps marks it `Failed`.
+
+## Pull requests
+
+An approved `raise_resources` proposal becomes a pull request in the watched system's GitOps repository. The worker writes the new
+CPU or memory limit into one JSON values file (`gitOps.filePath`) on a branch named after the proposal hash and opens the pull
+request. It never merges: a person does that on GitHub, and Argo CD applies it.
+
+- Each workload needs an entry in `gitOps.workloads` with the path of its limits and a maximum; without one the proposal is refused.
+  Requests are not changed, and a limit is never lowered.
+- The execution stays `created` until the pull request is merged **and** the Deployment has rolled out with the new limits, then it is
+  `applied` and verification starts. A closed pull request is `rejected`; a merge that does not roll out in `gitOps.rolloutTimeout` is `failed`.
+- There is no expiry. To undo a change, revert the pull request.
+- `GITOPS_TOKEN` in `deploy/.env` is a fine-grained GitHub token for that one repository with read and write access to Contents and
+  Pull requests. GitHub cannot limit such a token to opening pull requests: it could also push or merge, so branch protection on the
+  base branch is the only hard barrier. Without a token the action stays manual (`unsupported`).
 
 ## Verification
 

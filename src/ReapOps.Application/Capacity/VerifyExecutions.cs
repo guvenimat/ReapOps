@@ -101,7 +101,9 @@ public sealed class VerifyExecutions(IExecutionReader executions, IExecutionStor
     async Task NotifyAsync(Execution e, ExecutionVerification v, Incident incident, List<string> errors, CancellationToken ct)
     {
         var outcome = v.Status == VerificationStatus.Worse ? "things got worse after the change" : "the change did not help";
-        var next = v.FollowUpProposalId is null
+        var next = e.PullRequestUrl is { } url
+            ? $"ReapOps has not proposed anything further. The change is permanent until someone reverts the pull request: {url}"
+            : v.FollowUpProposalId is null
             ? "ReapOps has not proposed anything further; the change stays in place until it expires or someone ends it."
             : $"ReapOps proposed {ActionCatalog.EndCapacityOverride} for {e.OverrideRef}. Nothing happens until someone approves it in the console.";
         var body = $"""

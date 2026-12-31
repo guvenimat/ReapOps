@@ -13,7 +13,7 @@ public sealed record CreatedProposal(Proposal Proposal, string? NotifyError, str
 
 public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader diagnoses, IProposalReader proposals, IProposalStore store,
     INotifier notifier, IClock clock, ApprovalOptions options, Capacity.CapacityOptions capacity, Capacity.ICapacityReader? autoscalers = null,
-    Capacity.NodeRoomCheck? room = null)
+    Capacity.NodeRoomCheck? room = null, GitOps.GitOpsOptions? gitOps = null)
 {
     public async Task<CreatedProposal?> RunAsync(Guid incidentId, ProposalRequest request, string by, CancellationToken ct)
     {
@@ -31,6 +31,9 @@ public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader d
             if (invalid is not null) throw new DomainException("proposal.parameters", invalid);
             warning = await RoomWarningAsync(target!, ct);
         }
+        if (proposal.ActionId == Domain.Agent.ActionCatalog.RaiseResources && gitOps is { IsEnabled: true }
+            && Domain.GitOps.LimitRaise.Resolve(proposal.Parameters, gitOps.Targets(), capacity.Namespaces).Error is { } badLimit)
+            throw new DomainException("proposal.parameters", badLimit);
         if (proposal.ActionId == Domain.Agent.ActionCatalog.EndCapacityOverride
             && Domain.Capacity.Execution.ParseOverrideRef(proposal.Parameters.GetValueOrDefault("override"), capacity.Namespaces).Error is { } badRef)
             throw new DomainException("proposal.parameters", badRef);

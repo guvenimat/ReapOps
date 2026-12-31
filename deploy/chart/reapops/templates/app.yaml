@@ -55,7 +55,7 @@ spec:
       labels: {{- include "reapops.labels" "worker" | nindent 8 }}
       annotations:
         checksum/monitoring: {{ toJson .Values.monitoring | sha256sum }}
-        checksum/capacity: {{ list .Values.capacity .Values.watchNamespaces | toJson | sha256sum }}
+        checksum/capacity: {{ list .Values.capacity .Values.gitOps .Values.watchNamespaces | toJson | sha256sum }}
     spec:
       serviceAccountName: reapops-reader
       containers:
@@ -86,6 +86,12 @@ spec:
             - name: Llm__Effort
               value: {{ . | quote }}
             {{- end }}
+            - name: GitOps__Token
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secretName }}
+                  key: GITOPS_TOKEN
+                  optional: true
             - name: Llm__ApiKey
               valueFrom:
                 secretKeyRef:
@@ -147,7 +153,7 @@ spec:
     metadata:
       labels: {{- include "reapops.labels" "api" | nindent 8 }}
       annotations:
-        checksum/capacity: {{ list .Values.capacity .Values.watchNamespaces | toJson | sha256sum }}
+        checksum/capacity: {{ list .Values.capacity .Values.gitOps .Values.watchNamespaces | toJson | sha256sum }}
         checksum/monitoring: {{ toJson .Values.monitoring | sha256sum }}
     spec:
       serviceAccountName: reapops-reader

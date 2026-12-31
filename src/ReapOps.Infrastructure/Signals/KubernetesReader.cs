@@ -3,9 +3,11 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using ReapOps.Application.GitOps;
 using ReapOps.Application.Nodes;
 using ReapOps.Application.Ports;
 using ReapOps.Application.Topology;
+using ReapOps.Domain.GitOps;
 using ReapOps.Domain.Topology;
 using ReapOps.Domain.Nodes;
 using ReapOps.Domain.Incidents;
@@ -87,7 +89,7 @@ public sealed class KubernetesConnection : IDisposable
     public void Dispose() => _http?.Dispose();
 }
 
-public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, ITopologyReader, IDisposable
+public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRolloutReader, INodeReader, ITopologyReader, IWorkloadLimitsReader, IDisposable
 {
     readonly KubernetesConnection _k8s = new(cfg);
 
@@ -183,6 +185,30 @@ public sealed class KubernetesReader(IConfiguration cfg) : IClusterReader, IRoll
 
     public async Task<IReadOnlyList<HpaInfo>> AutoscalersAsync(string @namespace, CancellationToken ct) =>
         ParseHpaInfo(await GetAsync($"apis/autoscaling/v2/namespaces/{@namespace}/horizontalpodautoscalers", ct));
+
+    public async Task<WorkloadLimits?> LimitsAsync(string @namespace, string workload, CancellationToken ct) =>
+        await _k8s.SendAsync(HttpMethod.Get, $"apis/apps/v1/namespaces/{@namespace}/deployments/{workload}", null, ct, notFoundIsNull: true) is { } json
+            ? ParseLimits(json) : null;
+
+    public static WorkloadLimits ParseLimits(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var meta = doc.RootElement.GetProperty("metadata");
+        var spec = doc.RootElement.GetProperty("spec");
+        var name = Text(meta, "name");
+        var containers = spec.GetProperty("template").GetProperty("spec").GetProperty("containers").EnumerateArray().ToList();
+        var container = containers.FirstOrDefault(c => Text(c, "name") == name);
+        if (container.ValueKind != JsonValueKind.Object)
+            container = containers.Count == 1 ? containers[0]
+                : throw new InvalidOperationException($"No container of {name} is named after it, so its limits are ambiguous");
+        var limits = container.TryGetProperty("resources", out var r) && r.TryGetProperty("limits", out var l) ? l : default;
+        string? Limit(string key) => limits.ValueKind == JsonValueKind.Object ? Text(limits, key) : null;
+        var wanted = spec.TryGetProperty("replicas", out var n) && n.ValueKind == JsonValueKind.Number ? n.GetInt32() : 1;
+        var rolledOut = doc.RootElement.TryGetProperty("status", out var status) && Int(status, "observedGeneration") >= Int(meta, "generation")
+            && Int(status, "updatedReplicas") >= wanted && Int(status, "replicas") == Int(status, "updatedReplicas")
+            && Int(status, "availableReplicas") >= wanted;
+        return new WorkloadLimits(Limit("cpu"), Limit("memory"), rolledOut);
+    }
 
     public static IReadOnlyList<WorkloadState> ParseWorkloads(string json, string kind)
     {

@@ -12,7 +12,7 @@ public sealed class ExecutionLoop(ExecuteApprovedProposals execute, ExecutionOpt
             try
             {
                 var r = await execute.RunAsync(ct);
-                if (r.Created + r.Changed > 0) log.LogInformation("Executions: {Created} overrides created, {Changed} status changes", r.Created, r.Changed);
+                if (r.Created + r.Changed > 0) log.LogInformation("Executions: {Created} created, {Changed} status changes", r.Created, r.Changed);
                 foreach (var error in r.Errors) log.LogWarning("Execution error: {Error}", error);
             }
             catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException or HttpRequestException)
