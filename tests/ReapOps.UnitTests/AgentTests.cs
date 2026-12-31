@@ -217,11 +217,14 @@ public class DiagnoseIncidentTests
     sealed class CapturingHandler : HttpMessageHandler
     {
         public readonly List<HttpRequestMessage> Requests = [];
+        public int Truncated;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Requests.Add(request);
-            const string body = """{"choices":[{"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""";
+            var body = Requests.Count <= Truncated
+                ? """{"choices":[{"message":{"tool_calls":[{"id":"c1","function":{"name":"submit_diagnosis","arguments":"{\"summary\":\"cut"}}]}}]}"""
+                : """{"choices":[{"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""";
             return Task.FromResult(new HttpResponseMessage { Content = new StringContent(body) });
         }
     }
@@ -247,6 +250,20 @@ public class DiagnoseIncidentTests
             Assert.Equal("https://llm.example/v1/chat/completions", r.RequestUri!.ToString());
             Assert.Equal(header is null ? null : session.ToString(), r.Headers.TryGetValues("x-session", out var v) ? v.Single() : null);
         });
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public async Task A_truncated_reply_is_asked_for_once_more(int truncated, bool fails)
+    {
+        var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Llm:ApiKey"] = "test", ["Llm:BaseUrl"] = "https://llm.example/v1" }).Build();
+        var handler = new CapturingHandler { Truncated = truncated };
+        using var model = new OpenAiCompatibleModel(cfg, NullLogger<OpenAiCompatibleModel>.Instance, handler);
+        var next = () => model.NextAsync(new ModelRequest(Guid.NewGuid(), "system", [], [], []), CancellationToken.None);
+        if (fails) await Assert.ThrowsAsync<InvalidOperationException>(next);
+        else await next();
+        Assert.Equal(2, handler.Requests.Count);
     }
 
     [Fact]

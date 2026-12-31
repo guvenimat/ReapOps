@@ -42,13 +42,27 @@ public sealed class OpenAiCompatibleModel : IDiagnosisModel, IDisposable
     public async Task<ModelReply> NextAsync(ModelRequest request, CancellationToken ct)
     {
         var body = BuildRequest(_model, request, _effort).ToJsonString();
+        var malformed = false;
         for (var attempt = 1; ; attempt++)
         {
             using var message = new HttpRequestMessage(HttpMethod.Post, "chat/completions") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
             if (_sessionHeader is not null) message.Headers.Add(_sessionHeader, request.SessionId.ToString());
             using var res = await _http.SendAsync(message, ct);
             var text = await res.Content.ReadAsStringAsync(ct);
-            if (res.IsSuccessStatusCode) return ParseReply(text);
+            if (res.IsSuccessStatusCode)
+            {
+                try
+                {
+                    return ParseReply(text);
+                }
+                catch (JsonException ex)
+                {
+                    if (malformed) throw new InvalidOperationException($"Model API returned malformed JSON twice: {ex.Message}", ex);
+                    malformed = true;
+                    _log.LogInformation("Model returned malformed JSON; asking again");
+                    continue;
+                }
+            }
             if (attempt < MaxAttempts && res.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
             {
                 var wait = res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(Math.Pow(4, attempt));
