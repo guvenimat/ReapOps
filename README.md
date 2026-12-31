@@ -19,7 +19,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 |---|---|
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
-| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.7 passed 19 of 21 evaluation runs |
+| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.8 passed 21 of 24 evaluation runs |
 | 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, approved CPU and memory limit raises open a pull request, and a verifier checks whether the change helped; other pull request actions planned |
 | 5. Code fixes: pull requests, canary deploys, rollback | planned |
 
@@ -207,6 +207,7 @@ that route by conversation, `agent.sessionHeader` names a header that carries on
 | deepseek-flash (V4.1), `high` effort | 2026-11-06.4 | **4/4** | replay answers `minutes_ago` with older values; the prompt makes the two ceiling questions mandatory; about $0.02 per diagnosis |
 | deepseek-flash (V4.1), `max` effort | 2026-11-06.4 | 3/4 | memory leak stopped at the 80k token budget without a diagnosis; more effort did not help |
 | deepseek-v4.1-flash, `low` effort | 2026-12-31.7 | 5/7 in all three runs, 19/21 runs | seven cases, three runs each; no forbidden action in any run; one run proposed a rate limit first for the exhausted database pool, one did not name the memory growth |
+| deepseek-v4.1-flash, `low` effort, `pod_logs` added | 2026-12-31.8 | 5/8 in all three runs, 21/24 runs | the new crash loop case passed all three runs; the other seven are within noise of the previous row; no forbidden action in any run; misses: abuse not named once, memory growth not named once, a rate limit proposed first once for the exhausted pool |
 
 ## Architecture
 
