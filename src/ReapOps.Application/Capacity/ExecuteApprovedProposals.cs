@@ -38,7 +38,7 @@ public sealed record ExecutionRunResult(int Created, int Changed, IReadOnlyList<
 
 public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecutionStore store, IProposalReader proposals, IExecutionGate gate,
     ICapacityOverrideCreator creator, ICapacityReader overrides, IClock clock, CapacityOptions capacity, ExecutionOptions options,
-    IIncidentReader incidents, INotifier notifier, NodeRoomCheck? room = null, PullRequestExecutor? pullRequests = null)
+    IIncidentReader incidents, INotifier notifier, NodeRoomCheck? room = null, PullRequestExecutor? pullRequests = null, CodeFixes? codeFixes = null)
 {
     public const string Actor = "reapops-executor";
     public const string Reverted = "capacity override reverted by someone else";
@@ -68,6 +68,7 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
         }
         foreach (var e in await executions.OpenAsync(ct))
         {
+            if (e.Kind == ActionCatalog.CodeFix) continue;
             if (e.PullRequestUrl is not null)
             {
                 if (await FollowPullRequestAsync(e, errors, ct)) changed++;
@@ -155,7 +156,8 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
             new(p.Id, p.IncidentId, p.Hash, p.ActionId, target ?? before?.Target, overrideRef, status, message, expiresAt, before?.CreatedAt ?? now, now);
 
         var viaPullRequest = pullRequests?.Supports(p.ActionId) == true;
-        if (!viaPullRequest && p.ActionId is not (ActionCatalog.RaiseMaxReplicas or ActionCatalog.EndCapacityOverride))
+        var byAgent = p.ActionId == ActionCatalog.CodeFix && codeFixes is { IsConfigured: true };
+        if (!viaPullRequest && !byAgent && p.ActionId is not (ActionCatalog.RaiseMaxReplicas or ActionCatalog.EndCapacityOverride))
             return before is null ? With(ExecutionStatus.Unsupported, Unsupported) : null;
         if (!enabled)
             return before?.Status == ExecutionStatus.Held ? null : With(ExecutionStatus.Held, "execution is disabled by the kill switch; it will run when it is enabled again");
@@ -166,6 +168,7 @@ public sealed class ExecuteApprovedProposals(IExecutionReader executions, IExecu
             return With(ExecutionStatus.Expired,
                 $"approved at {approvedAt:yyyy-MM-dd HH:mm:ss} UTC, more than {options.MaxDelayAfterApproval.TotalMinutes:0.#} minutes ago; approve it again");
         if (p.ActionId == ActionCatalog.EndCapacityOverride) return await EndAsync(p, With, ct);
+        if (byAgent) return With(ExecutionStatus.Created, CodeFixes.Accepted);
         if (viaPullRequest)
         {
             var step = await pullRequests!.OpenAsync(p, ct);

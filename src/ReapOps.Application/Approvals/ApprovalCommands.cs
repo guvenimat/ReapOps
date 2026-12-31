@@ -37,6 +37,9 @@ public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader d
         if (proposal.ActionId == Domain.Agent.ActionCatalog.TightenRateLimit && gitOps is { IsEnabled: true, RateLimits.IsEnabled: true }
             && Domain.GitOps.RateLimitCut.Resolve(proposal.Parameters, gitOps.RateLimits.Targets(), capacity.Namespaces).Error is { } badRate)
             throw new DomainException("proposal.parameters", badRate);
+        if (proposal.ActionId == Domain.Agent.ActionCatalog.CodeFix && gitOps is { IsEnabled: true, CodeFix.IsEnabled: true }
+            && proposal.Parameters.GetValueOrDefault("summary") is not { Length: >= 20 })
+            throw new DomainException("proposal.parameters", "summary must say what is wrong in at least 20 characters; the agent works from it");
         if (proposal.ActionId == Domain.Agent.ActionCatalog.EndCapacityOverride
             && Domain.Capacity.Execution.ParseOverrideRef(proposal.Parameters.GetValueOrDefault("override"), capacity.Namespaces).Error is { } badRef)
             throw new DomainException("proposal.parameters", badRef);

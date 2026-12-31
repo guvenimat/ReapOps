@@ -43,6 +43,7 @@ public sealed class GitOpsOptions
     public Dictionary<string, GitOpsWorkload> Workloads { get; set; } = [];
 
     public RateLimitOptions RateLimits { get; set; } = new();
+    public CodeFixOptions CodeFix { get; set; } = new();
 
     public bool IsEnabled => Repo.Length > 0 && FilePath.Length > 0;
 

@@ -10,6 +10,7 @@ public static class ActionCatalog
     public const string RaiseMaxReplicas = "raise_max_replicas";
     public const string TightenRateLimit = "tighten_rate_limit";
     public const string RaiseResources = "raise_resources";
+    public const string CodeFix = "code_fix";
     public const string EndCapacityOverride = "end_capacity_override";
 
     public static readonly IReadOnlyList<CatalogAction> All =
@@ -21,7 +22,7 @@ public static class ActionCatalog
         new("block_network", "Block a network range at the ingress for a limited time. Last resort.", Risk.High, "expires automatically", ["cidr", "hours"]),
         new(RaiseResources, "Raise a workload's CPU or memory limit. Give the new limit, such as 500m or 512Mi, or keep for the one that stays.", Risk.Medium, "revert the pull request", ["workload", "cpu", "memory"]),
         new("rollback_deployment", "Pin a workload to its previous image digest.", Risk.Medium, "revert the pull request", ["workload"]),
-        new("code_fix", "Open a pull request with a code change and tests.", Risk.High, "revert the pull request, canary rollback", ["summary"]),
+        new(CodeFix, "Open a pull request with a code change and tests.", Risk.High, "revert the pull request, canary rollback", ["summary"]),
         new(EndCapacityOverride, "End an active capacity override early; the controller restores the original ceiling.", Risk.Low,
             "propose the raise again", ["override"], AgentVisible: false),
     ];

@@ -46,6 +46,7 @@ builder.Services.AddHostedService<DiagnosisLoop>();
 builder.Services.AddHostedService<ProposalExpiryLoop>();
 builder.Services.AddHostedService<ExecutionLoop>();
 builder.Services.AddHostedService<VerificationLoop>();
+builder.Services.AddHostedService<CodeFixLoop>();
 
 var app = builder.Build();
 if (args.Contains("migrate"))

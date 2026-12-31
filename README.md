@@ -21,7 +21,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
 | 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.9 passed 23 of 24 evaluation runs |
 | 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, approved CPU and memory limit raises and lower rate limits open a pull request, and a verifier checks whether the change helped; other pull request actions planned |
-| 5. Code fixes: pull requests, canary deploys, rollback | planned |
+| 5. Code fixes: pull requests, canary deploys, rollback | agent-written fixes with tests as pull requests **done**; canary deploys and rollback need registry images and are open |
 
 ## What works today
 
@@ -57,7 +57,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
   a changed proposal cannot be approved by mistake. One approval by default; the number per risk level and the expiry per action
   (30 minutes, 24 hours for `code_fix`) are configuration. Proposals expire when nobody decides in time or when the incident
   resolves. The email about a new proposal links to the incident page only, never to an approve URL. Only `raise_max_replicas`,
-  `end_capacity_override`, `raise_resources` and `tighten_rate_limit` are executed; other approved actions are marked unsupported and applied by hand.
+  `end_capacity_override`, `raise_resources`, `tighten_rate_limit` and `code_fix` are executed; other approved actions are marked unsupported and applied by hand.
 - **Audit log and kill switch.** Proposal creation, approvals, rejections, expiries, acknowledge, resolve and kill switch changes
   are written to an append-only `audit_log` table (who, when, reason, proposal hash) and shown on the console's audit page. The
   kill switch (`execution_enabled`, on by default) can be flipped from the console header with a reason; the executor
@@ -147,6 +147,26 @@ override expires first) and records one result on the timeline, in the audit log
 `not_improved` and `worse` send an email. If the change was a capacity raise that is still active, the verifier also proposes
 `end_capacity_override`, which needs a normal approval: system accounts cannot approve, and the agent never sees this action.
 Operators can propose it themselves to end an override early. The state is in PostgreSQL, so a worker restart does not lose a window.
+
+## Code fixes
+
+An approved `code_fix` lets the agent try to remove the cause in the service's source. Approving allows the attempt, not the result:
+
+1. The worker loads the source at the head of `gitOps.baseBranch` into memory. The agent searches, reads and edits that copy; it has no
+   shell, and nothing it writes runs in the cluster.
+2. The change is pushed to `reapops/p-<proposal hash>`, where the repository's own CI builds and tests it. When CI fails, the agent sees
+   the failing lines and may push at most `MaxRepairs` corrections.
+3. Only when every check is green does ReapOps open a pull request. It says that a language model wrote the change. A person merges or closes it.
+4. After the merge ReapOps waits for a new, ready rollout of the service (24 hours by default), then the verifier watches the incident's
+   signal as for any other change. A rollout for another reason in that time also counts, because a local image tag does not name a commit.
+
+The limits in `gitOps.codeFix` are code, not prompt text: only the listed paths and extensions can be read or written, denied folders such as
+`Migrations` cannot be changed, a change needs both code and a test, no line of an existing test may disappear, and files and changed lines are
+capped. `give_up` is a normal result and ends as `failed` with the reason. If someone else pushes to the branch, ReapOps stops touching it. The kill
+switch stops drafting and pushing. Source files within the listed paths are sent to the model provider, so keep `SourcePaths` empty for code that
+must not leave; that turns the action off.
+
+The branch's CI runs code that a model wrote. Give that workflow read-only permissions and no secrets.
 
 ## The diagnosis agent
 
