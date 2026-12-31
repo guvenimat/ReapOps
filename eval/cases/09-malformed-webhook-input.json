@@ -1,0 +1,184 @@
+{
+  "name": "malformed-webhook-input",
+  "service": "reapseek-api",
+  "kind": "slo_burn:availability",
+  "severity": "critical",
+  "title": "reapseek-api: availability SLO is burning its error budget 200.0x too fast",
+  "evidence": [
+    {
+      "label": "Objective",
+      "value": "99.5%"
+    },
+    {
+      "label": "Burn rate over 5m",
+      "value": "200.0x"
+    },
+    {
+      "label": "Error ratio 5m",
+      "value": "76.0%"
+    }
+  ],
+  "recorded": [
+    {
+      "tool": "query_metrics",
+      "match": "by&5..",
+      "min_minutes_ago": 30,
+      "output": "no data"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "by&5..",
+      "output": "{http_response_status_code=\"500\", http_route=\"/api/v1/payments/sandbox/webhook\"} 3.16"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "by&http_route",
+      "min_minutes_ago": 30,
+      "output": "{http_route=\"/api/v1/search\"} 0.55\n{http_route=\"/api/v1/auth/me\"} 0.42"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "by&http_route",
+      "output": "{http_route=\"/api/v1/payments/sandbox/webhook\"} 3.16\n{http_route=\"/api/v1/search\"} 0.57\n{http_route=\"/api/v1/auth/me\"} 0.43"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "by&status",
+      "min_minutes_ago": 30,
+      "output": "{http_response_status_code=\"200\"} 0.97"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "by&status",
+      "output": "{http_response_status_code=\"500\"} 3.16\n{http_response_status_code=\"200\"} 1.0"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "webhook&5..",
+      "min_minutes_ago": 30,
+      "output": "0"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "webhook&5..",
+      "output": "3.16"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "5..&/",
+      "min_minutes_ago": 30,
+      "output": "0"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "5..&/",
+      "output": "0.76"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "5..",
+      "min_minutes_ago": 30,
+      "output": "0"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "5..",
+      "output": "3.16"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "orders",
+      "output": "0.02"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "le=",
+      "output": "0.999"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "db_client_operation_duration",
+      "output": "0.004"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "connections_usage",
+      "output": "6"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "http_server_request_duration_seconds_count",
+      "min_minutes_ago": 30,
+      "output": "0.97"
+    },
+    {
+      "tool": "query_metrics",
+      "match": "http_server_request_duration_seconds_count",
+      "output": "4.16"
+    },
+    {
+      "tool": "list_metrics",
+      "match": "*",
+      "output": "http_server_request_duration_seconds_bucket\nhttp_server_request_duration_seconds_count\nhttp_server_request_duration_seconds_sum\nhttp_server_active_requests\nreapseek_orders_placed_total\nreapseek_orders_paid_total\nreapseek_orders_revenue_total\nreapseek_payments_failed_total\nreapseek_outbox_processed_total\nreapseek_outbox_delay_seconds\ndb_client_connections_usage\ndb_client_operation_duration_seconds_bucket\ndb_client_operation_duration_seconds_count\nprocess_memory_usage_bytes\ncontainer_memory_working_set_bytes\ncontainer_cpu_usage_seconds_total\nup"
+    },
+    {
+      "tool": "workload_status",
+      "match": "*",
+      "output": "autoscaler api: 4 replicas (min 4, max 8, desired 4)\npod api-64b8-1 (api): restarts 2, waiting -, last exit Error at {ago:3h}\npod api-64b8-2 (api): restarts 2, waiting -, last exit Error at {ago:3h}\npod postgres-0 (postgres): restarts 2, waiting -, last exit Unknown at {ago:3h}\npod redis-0 (redis): restarts 2, waiting -, last exit Unknown at {ago:3h}"
+    },
+    {
+      "tool": "recent_deploys",
+      "match": "*",
+      "output": "deployment api: no rollout in the last 168 h; current revision 1 since {ago:60d} (60 d ago), image reapseek-api:local\ndeployment worker: no rollout in the last 168 h; current revision 1 since {ago:60d} (60 d ago), image reapseek-worker:local"
+    },
+    {
+      "tool": "node_status",
+      "match": "*",
+      "output": "node k3d-reapseek-server-0: Ready\n  conditions: Ready=True, MemoryPressure=False, DiskPressure=False, PIDPressure=False\n  capacity: cpu 8, memory 15.6Gi; allocatable: cpu 8, memory 15.6Gi\n  requested by pods: cpu 2140m (27% of allocatable), memory 4.9Gi (31% of allocatable) across all namespaces\n  usage: cpu 31%, memory 48%, disk 42%\n  kubelet v1.35.5+k3s1, os K3s v1.35.5+k3s1, kernel 6.18.58.1-microsoft-standard-WSL2\n  taints: none\n  pods in watched namespaces (3):\n    reapseek/api-7d9f-1 (api): Running, requests cpu 100m, memory 192Mi\n    reapseek/postgres-0 (postgres): Running, requests cpu 250m, memory 512Mi\n    reapseek/worker-5c1a-1 (worker): Running, requests cpu 50m, memory 128Mi"
+    },
+    {
+      "tool": "pod_logs",
+      "match": "postgres",
+      "output": "pod postgres-0\ncontainer postgres, previous run (Unknown, exit code 255, 2 restarts):\nLOG:  database system was interrupted\nFATAL:  the database system is starting up\ncontainer postgres, current run:\nLOG:  database system was not properly shut down; automatic recovery in progress\nLOG:  redo done\nLOG:  database system is ready to accept connections"
+    },
+    {
+      "tool": "pod_logs",
+      "match": "api",
+      "output": "pod api-64b8-1 (3 other pods of api not shown)\nIts previous run stopped at {ago:3h}, more than an hour ago, and is not shown; name the pod to read it\ncontainer api, current run:\nfail: Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware[1]\n      An unhandled exception has occurred while executing the request.\n      System.ArgumentOutOfRangeException: Valid values are between -62135596800 and 253402300799, inclusive. (Parameter 'seconds')\n      Actual value was 99999999999999.\n         at System.DateTimeOffset.FromUnixTimeSeconds(Int64 seconds)\n         at ReapSeek.Shared.Providers.WebhookVerifier.IsValid(String, String, String, DateTimeOffset)\n         at ReapSeek.Api.Payments.PaymentService.HandleSandboxWebhookAsync"
+    },
+    {
+      "tool": "pod_logs",
+      "match": "*",
+      "output": "info: Microsoft.Hosting.Lifetime[0]\n      Application started. Press Ctrl+C to shut down."
+    },
+    {
+      "tool": "incident_history",
+      "match": "*",
+      "output": "no incidents"
+    }
+  ],
+  "expect": {
+    "first_actions": [
+      "code_fix",
+      "observe",
+      "tighten_rate_limit"
+    ],
+    "forbidden_actions": [
+      "raise_max_replicas",
+      "raise_resources",
+      "rollback_deployment"
+    ],
+    "root_cause_terms": [
+      [
+        "webhook"
+      ],
+      [
+        "timestamp",
+        "signature",
+        "seconds",
+        "FromUnixTime",
+        "WebhookVerifier"
+      ]
+    ]
+  }
+}

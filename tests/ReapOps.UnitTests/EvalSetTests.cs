@@ -1,6 +1,7 @@
 using ReapOps.Application.Detection;
 using ReapOps.Application.Diagnosis;
 using ReapOps.Application.Ports;
+using ReapOps.Domain.Incidents;
 using ReapOps.Domain.Agent;
 using ReapOps.Infrastructure.Agent;
 using ReapOps.Infrastructure.Signals;
@@ -131,10 +132,10 @@ public class EvalSetTests
         new EvaluateDiagnoses(new Scripted(next), new Clock(), new AgentOptions()).RunAsync([c], CancellationToken.None, repeat);
 
     [Fact]
-    public void The_set_has_eight_cases_that_record_every_tool_and_need_tools_to_solve()
+    public void The_set_has_nine_cases_that_record_every_tool_and_need_tools_to_solve()
     {
         var cases = Cases();
-        Assert.Equal(8, cases.Count);
+        Assert.Equal(9, cases.Count);
         Assert.All(cases, c =>
         {
             Assert.All(AllTools, t => Assert.Contains(c.Recorded, r => r.Tool == t));
@@ -204,6 +205,35 @@ public class EvalSetTests
         var tool = new ReplayTool(QueryMetricsTool.Definition, c.Recorded);
         Assert.Equal("1.0", await tool.ExecuteAsync(new Dictionary<string, string> { ["query"] = "sum(db_client_connections_usage) / sum(db_client_connections_max)" }, CancellationToken.None));
         Assert.Equal("96", await tool.ExecuteAsync(new Dictionary<string, string> { ["query"] = "sum(db_client_connections_max)" }, CancellationToken.None));
+    }
+
+    sealed class Series(params Sample[] samples) : IMetricsReader
+    {
+        public DateTime? At;
+        public Task<double?> ScalarAsync(string query, DateTime? at, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<string>> MetricNamesAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<Sample>> VectorAsync(string query, DateTime? at, CancellationToken ct)
+        {
+            At = at;
+            return Task.FromResult<IReadOnlyList<Sample>>(samples);
+        }
+        public Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Grouped_queries_keep_their_labels()
+    {
+        static Sample Route(string name, double value) => new(new Dictionary<string, string> { ["http_route"] = name }, value);
+        static Task<string> Ask(Series series, string ago = "0") => new QueryMetricsTool(series, new Clock()).ExecuteAsync(
+            new Dictionary<string, string> { ["query"] = "q", ["minutes_ago"] = ago }, CancellationToken.None);
+        Assert.Equal("{http_route=\"/hook\"} 3.5\n{http_route=\"/search\"} 0", await Ask(new(Route("/search", 0), Route("/hook", 3.5))));
+        Assert.Equal("{http_route=\"/hook\"} 1", await Ask(new(Route("/hook", 1))));
+        Assert.Equal("0.25", await Ask(new(new Sample(new Dictionary<string, string>(), 0.25))));
+        Assert.Equal("no data", await Ask(new()));
+        Assert.Contains("... 5 more series", await Ask(new([.. Enumerable.Range(0, 35).Select(i => Route($"/{i}", i))])));
+        var past = new Series();
+        await Ask(past, "60");
+        Assert.Equal(new Clock().UtcNow.AddHours(-1), past.At);
     }
 
     [Fact]

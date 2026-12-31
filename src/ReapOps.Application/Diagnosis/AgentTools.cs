@@ -37,12 +37,16 @@ public static partial class ToolOutput
 
 public sealed class QueryMetricsTool(IMetricsReader metrics, IClock clock) : IAgentTool
 {
+    public const int MaxSeries = 30;
+
+    static string Number(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
+
     public ToolSpec Spec => Definition;
 
     public static readonly ToolSpec Definition = new("query_metrics",
-        "Evaluate a PromQL expression that returns a single number, now or a number of minutes ago. Use it to compare error rates, latency, traffic and saturation before and during the incident.",
+        "Evaluate a PromQL expression now or a number of minutes ago. One result is a plain number; with by (label) every series is listed with its labels, highest first. Use it to compare error rates, latency, traffic and saturation before and during the incident, and to see which route, status or pod is affected.",
         [
-            new ToolParameter("query", "PromQL expression returning one value, for example sum(rate(http_server_request_duration_seconds_count[5m]))"),
+            new ToolParameter("query", "PromQL expression, for example sum(rate(http_server_request_duration_seconds_count[5m])) or sum by (http_route) (rate(http_server_request_duration_seconds_count[5m]))"),
             new ToolParameter("minutes_ago", "Optional: evaluate the expression this many minutes in the past", Required: false),
         ]);
 
@@ -51,8 +55,12 @@ public sealed class QueryMetricsTool(IMetricsReader metrics, IClock clock) : IAg
         var query = ToolOutput.Arg(arguments, "query");
         DateTime? at = arguments.TryGetValue("minutes_ago", out var m) && int.TryParse(m, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) && minutes > 0
             ? clock.UtcNow.AddMinutes(-Math.Min(minutes, 60 * 24 * 8)) : null;
-        var value = await metrics.ScalarAsync(query, at, ct);
-        return value is { } v ? v.ToString("0.######", CultureInfo.InvariantCulture) : "no data";
+        var samples = await metrics.VectorAsync(query, at, ct);
+        if (samples.Count == 0) return "no data";
+        if (samples is [{ Labels.Count: 0 } single]) return Number(single.Value);
+        var lines = samples.OrderByDescending(s => s.Value).Take(MaxSeries)
+            .Select(s => $"{{{string.Join(", ", s.Labels.OrderBy(l => l.Key, StringComparer.Ordinal).Select(l => $"{l.Key}=\"{l.Value}\""))}}} {Number(s.Value)}");
+        return string.Join('\n', lines) + (samples.Count > MaxSeries ? $"\n... {samples.Count - MaxSeries} more series; aggregate or filter" : "");
     }
 }
 

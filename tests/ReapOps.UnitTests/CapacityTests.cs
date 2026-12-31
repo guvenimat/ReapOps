@@ -446,7 +446,7 @@ public class ExecuteApprovedProposalsTests
     {
         public Task<double?> ScalarAsync(string query, DateTime? at, CancellationToken ct) => Task.FromResult<double?>(null);
         public Task<IReadOnlyList<string>> MetricNamesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
-        public Task<IReadOnlyList<ReapOps.Domain.Incidents.Sample>> VectorAsync(string query, CancellationToken ct) =>
+        public Task<IReadOnlyList<ReapOps.Domain.Incidents.Sample>> VectorAsync(string query, DateTime? at, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<ReapOps.Domain.Incidents.Sample>>([]);
         public Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<MetricSeries>>([]);

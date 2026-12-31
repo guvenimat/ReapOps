@@ -25,7 +25,7 @@ public class DetectionTests
 
         public Dictionary<string, List<Sample>> Vectors { get; } = [];
 
-        public Task<IReadOnlyList<Sample>> VectorAsync(string query, CancellationToken ct) =>
+        public Task<IReadOnlyList<Sample>> VectorAsync(string query, DateTime? at, CancellationToken ct) =>
             Down ? throw new HttpRequestException("connection refused") : Task.FromResult<IReadOnlyList<Sample>>(Vectors.GetValueOrDefault(query) ?? []);
 
         public Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct) =>

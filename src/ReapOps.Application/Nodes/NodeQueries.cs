@@ -58,7 +58,7 @@ public sealed class NodeQueries(INodeReader nodes, IMetricsReader metrics, Monit
     {
         try
         {
-            var samples = await metrics.VectorAsync(RequestsQuery, ct);
+            var samples = await metrics.VectorAsync(RequestsQuery, null, ct);
             if (samples.Count == 0) return null;
             var byNode = new Dictionary<string, Resources>(StringComparer.Ordinal);
             foreach (var s in samples)
@@ -81,7 +81,7 @@ public sealed class NodeQueries(INodeReader nodes, IMetricsReader metrics, Monit
     {
         try
         {
-            return (await metrics.VectorAsync(query, ct)).Where(s => s.Labels.ContainsKey("instance"))
+            return (await metrics.VectorAsync(query, null, ct)).Where(s => s.Labels.ContainsKey("instance"))
                 .GroupBy(s => s.Labels["instance"]).ToDictionary(g => g.Key, g => g.First().Value, StringComparer.Ordinal);
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)

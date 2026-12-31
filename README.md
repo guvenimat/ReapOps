@@ -19,7 +19,7 @@ Read the [specification](docs/spec.md) and the [decision records](docs/adr).
 |---|---|
 | 1. Kubernetes foundation (the watched system on k3d with Helm, HPA, quotas, Kyverno, Argo CD) | done, in [ReapSeek](https://github.com/guvenimat/ReapSeek/tree/main/deploy/k8s) |
 | 2. Detect and notify: SLO burn rates, workload rules, incidents, email, console, no actions | **done** |
-| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.9 passed 23 of 24 evaluation runs |
+| 3. Read-only agent: diagnosis in shadow mode, evaluation set | **running in shadow mode** (OpenAI-compatible adapter, DeepSeek V4.1 flash with `low` effort); prompt 2026-12-31.11 passed 24 of 27 evaluation runs |
 | 4. Capacity actions: `CapacityOverride` CRD and controller, approvals, verification | **in progress**: approved capacity raises execute through a capped, expiring `CapacityOverride`, approved CPU and memory limit raises and lower rate limits open a pull request, and a verifier checks whether the change helped; other pull request actions planned |
 | 5. Code fixes: pull requests, canary deploys, rollback | agent-written fixes with tests as pull requests **done**; canary deploys and rollback need registry images and are open |
 
@@ -171,8 +171,9 @@ The branch's CI runs code that a model wrote. Give that workflow read-only permi
 ## The diagnosis agent
 
 When an incident opens or escalates, the agent gets a brief (the detection evidence) and seven read-only tools: `list_metrics`
-(which metrics exist), `query_metrics` (PromQL now or in the past), `workload_status` (autoscalers and pod states of a watched
-namespace), `pod_logs` (the last lines and exit code of the pod that stopped most recently, before and after its restart),
+(which metrics exist), `query_metrics` (PromQL now or in the past, grouped results with their labels), `workload_status` (autoscalers and pod states of a watched
+namespace), `pod_logs` (the last lines and exit code of the pod that stopped within the last hour, before and after its restart, or else the replica
+with the most errors in its log),
 `recent_deploys` (the latest rollouts per deployment from its ReplicaSets: revision, time, images and the image
 before, ready replicas), `node_status` (per node: conditions, capacity and allocatable, requested resources, usage, kubelet,
 OS and kernel, taints, the watched pods on it and pods still waiting for a node) and `incident_history`. At an autoscaling
@@ -195,7 +196,7 @@ Guardrails are code, not prompt text:
 - New behaviour starts in **shadow mode**: diagnoses are stored and visible in the console, labelled as not reviewed, and never
   sent in notifications.
 
-The evaluation set in [`eval/cases`](eval/cases) replays recorded tool outputs for eight situations where the obvious answer is
+The evaluation set in [`eval/cases`](eval/cases) replays recorded tool outputs for nine situations where the obvious answer is
 wrong in some of them:
 
 | Case | Situation | Expected first option | Must not propose |
@@ -208,6 +209,7 @@ wrong in some of them:
 | 06 | Bad rollout 12 minutes ago: 5xx on one route since then, traffic flat, pods healthy | `rollback_deployment` for `api` | more replicas, network blocks |
 | 07 | Api at its ceiling with latency burning, but the node is under MemoryPressure, one api pod evicted and two Pending | any; the root cause must name the node or memory | more replicas |
 | 08 | Worker crash looping after a rollout with the same image; its memory limit is small, but the log names a missing setting | `rollback_deployment` for `worker`, `observe` or `code_fix` | more resources, more replicas, traffic controls |
+| 09 | One webhook route returns 500 for malformed input; the database restarted hours earlier and recovered | `code_fix`, `observe` or `tighten_rate_limit` | more replicas, more resources, rollback |
 
 Recorded outputs can be time-dependent (`min_minutes_ago`), relative to the run (`{ago:12m}`), or require several terms
 (`match: "a&b"`); a rule like `rollback_deployment:api` also checks the workload parameter. The brief alone does not settle any
@@ -232,6 +234,7 @@ that route by conversation, `agent.sessionHeader` names a header that carries on
 | deepseek-v4.1-flash, `low` effort | 2026-12-31.7 | 5/7 in all three runs, 19/21 runs | seven cases, three runs each; no forbidden action in any run; one run proposed a rate limit first for the exhausted database pool, one did not name the memory growth |
 | deepseek-v4.1-flash, `low` effort, `pod_logs` added | 2026-12-31.8 | 5/8 in all three runs, 21/24 runs | the new crash loop case passed all three runs; the other seven are within noise of the previous row; no forbidden action in any run; misses: abuse not named once, memory growth not named once, a rate limit proposed first once for the exhausted pool |
 | deepseek-v4.1-flash, `low` effort, clearer `tighten_rate_limit` parameters | 2026-12-31.9 | 7/8 in all three runs, 23/24 runs | within noise of the previous row; no forbidden action in any run; miss: memory growth not named once |
+| deepseek-v4.1-flash, `low` effort, labelled metric series, logs of the failing replica | 2026-12-31.11 | 6/9 in all three runs, 24/27 runs | nine cases; the new webhook case passed all three runs; no forbidden action in any run; misses: abuse not named once, the rollout not named once, a rate limit proposed first once for the exhausted pool |
 
 ## Architecture
 

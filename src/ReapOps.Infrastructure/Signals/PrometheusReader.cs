@@ -56,8 +56,8 @@ public sealed class PrometheusReader : IMetricsReader, IDisposable
         return doc.RootElement.GetProperty("data").EnumerateArray().Select(e => e.GetString()!).ToList();
     }
 
-    public async Task<IReadOnlyList<Sample>> VectorAsync(string query, CancellationToken ct) =>
-        ParseVector(await GetAsync("api/v1/query?query=" + Uri.EscapeDataString(query), ct));
+    public async Task<IReadOnlyList<Sample>> VectorAsync(string query, DateTime? at, CancellationToken ct) =>
+        ParseVector(await GetAsync("api/v1/query?query=" + Uri.EscapeDataString(query) + (at is { } t ? "&time=" + Unix(t) : ""), ct));
 
     public async Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct) =>
         ParseMatrix(await GetAsync("api/v1/query_range?query=" + Uri.EscapeDataString(query)

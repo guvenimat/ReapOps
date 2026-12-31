@@ -155,7 +155,7 @@ public class VerifyExecutionsTests
             return Task.FromResult(Ratio);
         }
         public Task<IReadOnlyList<string>> MetricNamesAsync(CancellationToken ct) => throw new NotSupportedException();
-        public Task<IReadOnlyList<Sample>> VectorAsync(string query, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<Sample>> VectorAsync(string query, DateTime? at, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct) =>
             throw new NotSupportedException();
 
