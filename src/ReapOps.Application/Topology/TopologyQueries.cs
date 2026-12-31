@@ -222,7 +222,7 @@ public sealed class TopologyQueries(ITopologyReader reader, NodeQueries nodes, I
     {
         try
         {
-            return await metrics.VectorAsync(query, ct);
+            return await metrics.VectorAsync(query, null, ct);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {

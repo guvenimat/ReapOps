@@ -6,7 +6,7 @@ namespace ReapOps.Application.Diagnosis;
 
 public sealed class DiagnoseIncident(IDiagnosisModel model, IEnumerable<IAgentTool> tools, IDiagnosisStore store, IClock clock, AgentOptions options)
 {
-    public const string PromptVersion = "2026-12-31.9";
+    public const string PromptVersion = "2026-12-31.10";
 
     public const string SystemPrompt = """
         You are the diagnosis agent of ReapOps, an operations control plane for Kubernetes services.
@@ -27,6 +27,9 @@ public sealed class DiagnoseIncident(IDiagnosisModel model, IEnumerable<IAgentTo
              ceiling cannot be scheduled and only adds pending pods. Name the node and the resource, and do not propose
              raise_max_replicas; the fix is node capacity, which an operator adds by hand.
         - A value that has not changed is evidence too: if traffic did not grow, the ceiling is not explained by demand.
+        - When errors rise, split them by route and status before naming a cause. Failures on one route while other routes work point
+          to that route's code or input, not to a shared dependency. A restart or a log line explains an incident only when its time
+          matches the start of the incident; an old one that the service recovered from does not.
         - Ask what changed. Call recent_deploys early, and first when errors, restarts or a new failure mode may have started
           near a rollout. If a new image was rolled out shortly before new errors or a new failure mode, and traffic and
           dependencies do not explain them, the rollout is the likely cause: propose rollback_deployment for that workload

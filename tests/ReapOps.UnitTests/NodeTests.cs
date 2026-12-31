@@ -95,7 +95,7 @@ public class NodeTests
         public Dictionary<string, List<Sample>> Vectors { get; } = [];
         public Task<double?> ScalarAsync(string query, DateTime? at, CancellationToken ct) => Task.FromResult<double?>(null);
         public Task<IReadOnlyList<string>> MetricNamesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
-        public Task<IReadOnlyList<Sample>> VectorAsync(string query, CancellationToken ct) =>
+        public Task<IReadOnlyList<Sample>> VectorAsync(string query, DateTime? at, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<Sample>>(Vectors.GetValueOrDefault(query) ?? []);
         public Task<IReadOnlyList<MetricSeries>> RangeAsync(string query, DateTime start, DateTime end, TimeSpan step, CancellationToken ct)
         {

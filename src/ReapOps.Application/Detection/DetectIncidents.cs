@@ -158,7 +158,7 @@ public sealed class DetectIncidents(IMetricsReader metrics, IClusterReader clust
             IReadOnlyList<Sample> samples;
             try
             {
-                samples = await metrics.VectorAsync(rule.Query, ct);
+                samples = await metrics.VectorAsync(rule.Query, null, ct);
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
             {
