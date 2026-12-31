@@ -31,6 +31,9 @@ public sealed class CreateProposal(IIncidentReader incidents, IDiagnosisReader d
             if (invalid is not null) throw new DomainException("proposal.parameters", invalid);
             warning = await RoomWarningAsync(target!, ct);
         }
+        if (proposal.ActionId == Domain.Agent.ActionCatalog.EndCapacityOverride
+            && Domain.Capacity.Execution.ParseOverrideRef(proposal.Parameters.GetValueOrDefault("override"), capacity.Namespaces).Error is { } badRef)
+            throw new DomainException("proposal.parameters", badRef);
         if ((await proposals.ForIncidentAsync(incidentId, ct)).Any(p => p.Status == ProposalStatus.Pending && p.Hash == proposal.Hash))
             throw new DomainException("proposal.duplicate", "The same proposal is already waiting for a decision");
         await store.SaveAsync(proposal, ct);

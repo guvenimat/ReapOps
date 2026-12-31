@@ -170,8 +170,13 @@ export function markersFor(d: IncidentDetail, proposals: Proposal[], chart: Inci
     if (t.kind === 'opened') list.push({ at: sec(t.at), label: 'opened', tone: 'warning' })
     else if (t.kind === 'escalated') list.push({ at: sec(t.at), label: 'escalated', tone: 'critical' })
     else if (t.kind === 'resolved') list.push({ at: sec(t.at), label: 'resolved', tone: 'ok' })
+    else if (t.kind === 'execution_applied' && t.detail.startsWith('end_capacity_override')) list.push({ at: sec(t.at), label: 'override ended early', tone: 'muted' })
     else if (t.kind === 'execution_applied') list.push({ at: sec(t.at), label: 'override applied', tone: 'accent' })
     else if (t.kind === 'execution_expired') list.push({ at: sec(t.at), label: 'override restored', tone: 'muted' })
+    else if (t.kind.startsWith('verification_') && t.kind !== 'verification_verifying') {
+      const result = t.kind.slice('verification_'.length)
+      list.push({ at: sec(t.at), label: result.replace('_', ' '), tone: result === 'verified' ? 'ok' : result === 'inconclusive' ? 'muted' : 'critical' })
+    }
   }
   if (!d.timeline.some((t) => t.kind === 'opened')) list.push({ at: sec(d.summary.opened_at), label: 'opened', tone: 'warning' })
   for (const p of proposals) {

@@ -31,6 +31,11 @@ export type Proposal = {
 export type Execution = {
   status: 'held' | 'created' | 'applied' | 'expired' | 'rejected' | 'failed' | 'unsupported'; message: string | null
   target: string | null; override_ref: string | null; expires_at: string | null; updated_at: string
+  verification: Verification | null
+}
+export type Verification = {
+  status: 'verifying' | 'verified' | 'not_improved' | 'worse' | 'inconclusive'; started_at: string; ends_at: string
+  detail: string | null; decided_at: string | null; follow_up_proposal_id: string | null
 }
 export type CatalogAction = { id: string; description: string; risk: Risk; rollback: string; parameters: string[] }
 export type KillSwitch = { execution_enabled: boolean; changed_by: string | null; changed_at: string | null; reason: string | null }

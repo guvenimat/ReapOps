@@ -76,6 +76,8 @@ spec:
               value: {{ .Values.notifyTo }}
             - name: Execution__MaxDelayAfterApproval
               value: {{ .Values.execution.maxDelayAfterApproval | quote }}
+            - name: Verification__Window
+              value: {{ .Values.verification.window | quote }}
             - name: Agent__Mode
               value: {{ .Values.agent.mode }}
             - name: Llm__Model

@@ -64,6 +64,7 @@ public static class DependencyInjection
         services.AddSingleton<ICapacityOverrideCreator>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
         services.AddSingleton<IExecutionStore>(sp => sp.GetRequiredService<ExecutionRepository>());
         services.AddSingleton<ExecuteApprovedProposals>();
+        services.AddSingleton<VerifyExecutions>();
         return services;
     }
 

@@ -17,12 +17,14 @@ public interface IExecutionReader
     Task<IReadOnlyList<Guid>> CandidatesAsync(CancellationToken ct);
     Task<Execution?> GetAsync(Guid proposalId, CancellationToken ct);
     Task<IReadOnlyList<Execution>> OpenAsync(CancellationToken ct);
+    Task<IReadOnlyList<Execution>> ToVerifyAsync(CancellationToken ct);
     Task<IReadOnlyList<Execution>> ForIncidentAsync(Guid incidentId, CancellationToken ct);
 }
 
 public interface IExecutionStore
 {
     Task SaveAsync(Execution execution, string actor, CancellationToken ct);
+    Task<bool> SaveVerificationAsync(Execution execution, DateTime at, string actor, CancellationToken ct);
 }
 
 public sealed class ExecutionOptions
