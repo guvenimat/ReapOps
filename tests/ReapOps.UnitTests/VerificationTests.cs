@@ -67,6 +67,17 @@ public class VerificationRuleTests
     }
 
     [Fact]
+    public void A_condition_that_was_gone_before_the_change_proves_nothing()
+    {
+        Assert.Equal(VerificationStatus.Inconclusive, Judge(Reading(cleared: -68)));
+        Assert.Equal(VerificationStatus.Inconclusive, Judge(Reading(resolved: -5)));
+        Assert.Equal(VerificationStatus.Inconclusive, Judge(Reading(cleared: -5, burn: Burn(0.4))));
+        Assert.Equal(VerificationStatus.NotImproved, Judge(Reading(cleared: -5, others: [Other("autoscaler_at_max", 6, fingerprint: Own)])));
+        Assert.Equal(VerificationStatus.Worse, Judge(Reading(cleared: -5, escalated: [6])));
+        Assert.Equal(VerificationStatus.Verified, Judge(Reading(cleared: 0)));
+    }
+
+    [Fact]
     public void A_burning_slo_is_judged_by_its_recent_burn_rate()
     {
         Assert.Equal(VerificationStatus.Verified, Judge(Reading(burn: Burn(0.4))));

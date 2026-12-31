@@ -139,7 +139,7 @@ override expires first) and records one result on the timeline, in the audit log
 | `verified` | The condition was clear for the last third of the window. For an SLO incident the burn rate over that third also counts: it must be below 3x, the lowest alerting level, because the 30-minute and 2-hour alert windows still hold the bad minutes long after a recovery. |
 | `not_improved` | The condition, or the recent burn rate, is still at an alerting level. |
 | `worse` | The incident escalated or a new incident opened on the same service. The first fifth of the window is a settling period, and anomalies do not count. |
-| `inconclusive` | No traffic data, unreadable signals, a recovery too late to confirm, or a change that ended early. |
+| `inconclusive` | No traffic data, unreadable signals, a recovery too late to confirm, a condition that was already gone before the change was applied, or a change that ended early. |
 
 `not_improved` and `worse` send an email. If the change was a capacity raise that is still active, the verifier also proposes
 `end_capacity_override`, which needs a normal approval: system accounts cannot approve, and the agent never sees this action.

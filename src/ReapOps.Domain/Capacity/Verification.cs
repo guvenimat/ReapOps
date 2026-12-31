@@ -80,6 +80,13 @@ public static class VerificationRules
         var minutes = Minutes(v.Window);
         if (r.SameService.Any(o => o.Kind == SignalUnavailableKind && o.OpenedAt <= v.EndsAt && (o.ResolvedAt is null || o.ResolvedAt >= v.QuietFrom)))
             return (VerificationStatus.Inconclusive, "the service's signals could not be read during the window");
+        if ((r.ClearedAt ?? r.ResolvedAt) is { } earlier && earlier < v.StartedAt)
+        {
+            var again = r.SameService.Where(o => o.Fingerprint == r.Fingerprint && o.OpenedAt >= v.StartedAt).MinBy(o => o.OpenedAt);
+            return again is not null
+                ? (VerificationStatus.NotImproved, $"the same condition opened again at {Time(again.OpenedAt)}")
+                : (VerificationStatus.Inconclusive, $"the condition was already gone at {Time(earlier)}, before the change was applied, so the window cannot show whether the change helped");
+        }
         if (r.ClearedAt is { } cleared && cleared <= v.QuietFrom)
             return (VerificationStatus.Verified, $"the condition cleared at {Time(cleared)} and stayed clear until the end of the {minutes}-minute window");
         if (r.Burn is { } burn)
@@ -91,8 +98,8 @@ public static class VerificationRules
                 ? (VerificationStatus.Verified, $"{reading}, below the lowest alerting level of {Number(burn.Limit)}x; the longer alert windows may still be catching up")
                 : (VerificationStatus.NotImproved, $"{reading}, still at or above the alerting level of {Number(burn.Limit)}x");
         }
-        if (r.SameService.Where(o => o.Fingerprint == r.Fingerprint && o.OpenedAt >= v.StartedAt).MinBy(o => o.OpenedAt) is { } again)
-            return (VerificationStatus.NotImproved, $"the same condition opened again at {Time(again.OpenedAt)}");
+        if (r.SameService.Where(o => o.Fingerprint == r.Fingerprint && o.OpenedAt >= v.StartedAt).MinBy(o => o.OpenedAt) is { } reopened)
+            return (VerificationStatus.NotImproved, $"the same condition opened again at {Time(reopened.OpenedAt)}");
         if (r.ClearedAt is { } late)
             return (VerificationStatus.Inconclusive, $"the condition cleared only at {Time(late)}, too late in the {minutes}-minute window to confirm it");
         if (r.ResolvedAt is { } resolved)
