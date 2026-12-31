@@ -65,6 +65,14 @@ gitOps:
     Routes:
       auth: { Middleware: reapseek/ratelimit-auth, Paths: [/api/v1/auth], MinPerMinute: 20 }
       search: { Middleware: reapseek/ratelimit-search, Paths: [/api/v1/search, /search], MinPerMinute: 60 }
+  codeFix:
+    SourcePaths: [src/]
+    TestPaths: [tests/]
+    DeniedSegments: [Migrations, bin, obj]
+    Extensions: [.cs]
+    MaxFiles: 5
+    MaxChangedLines: 200
+    MaxRepairs: 2
 
 verification:
   window: "00:15:00"

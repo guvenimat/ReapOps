@@ -102,7 +102,7 @@ public sealed class OpenAiCompatibleModel : IDiagnosisModel, IDisposable
 
         var tools = new JsonArray();
         foreach (var t in request.Tools) tools.Add((JsonNode)Function(t.Name, t.Description, ToolSchema(t)));
-        tools.Add((JsonNode)Function(SubmitTool, "Submit your final diagnosis. Call it exactly once, when you are done investigating.", DiagnosisSchema(request.Actions)));
+        if (request.Actions.Count > 0) tools.Add((JsonNode)Function(SubmitTool, "Submit your final diagnosis. Call it exactly once, when you are done investigating.", DiagnosisSchema(request.Actions)));
         var body = new JsonObject { ["model"] = model, ["messages"] = messages, ["tools"] = tools, ["tool_choice"] = "auto" };
         if (effort is not null) body["reasoning_effort"] = effort;
         return body;

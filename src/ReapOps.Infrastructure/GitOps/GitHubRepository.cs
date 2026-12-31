@@ -8,7 +8,7 @@ using ReapOps.Application.GitOps;
 
 namespace ReapOps.Infrastructure.GitOps;
 
-public sealed class GitHubRepository : IGitOpsRepository, IDisposable
+public sealed partial class GitHubRepository : IGitOpsRepository, IDisposable
 {
     readonly HttpClient _http;
     readonly GitOpsOptions _options;

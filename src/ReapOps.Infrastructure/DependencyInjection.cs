@@ -65,11 +65,16 @@ public static class DependencyInjection
         services.AddReapOpsCapacityReads();
         services.AddSingleton<ICapacityOverrideCreator>(sp => sp.GetRequiredService<KubernetesCapacityClient>());
         services.AddSingleton<IExecutionStore>(sp => sp.GetRequiredService<ExecutionRepository>());
-        services.AddSingleton<IGitOpsRepository>(sp => new GitHubRepository(sp.GetRequiredService<IConfiguration>()["GitOps:Token"],
+        services.AddSingleton(sp => new GitHubRepository(sp.GetRequiredService<IConfiguration>()["GitOps:Token"],
             sp.GetRequiredService<GitOpsOptions>(), new HttpClientHandler()));
         services.AddSingleton<IWorkloadLimitsReader>(sp => sp.GetRequiredService<KubernetesReader>());
         services.AddSingleton<IRateLimitReader>(sp => sp.GetRequiredService<KubernetesReader>());
+        services.AddSingleton<IGitOpsRepository>(sp => sp.GetRequiredService<GitHubRepository>());
+        services.AddSingleton<ICodeRepository>(sp => sp.GetRequiredService<GitHubRepository>());
         services.AddSingleton<PullRequestExecutor>();
+        services.AddSingleton(sp => sp.GetRequiredService<GitOpsOptions>().CodeFix);
+        services.AddSingleton<CodeFixAgent>();
+        services.AddSingleton<CodeFixes>();
         services.AddSingleton<ExecuteApprovedProposals>();
         services.AddSingleton<VerifyExecutions>();
         return services;
